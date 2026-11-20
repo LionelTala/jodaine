@@ -23,7 +23,9 @@ INSTALLED_APPS = [
     # Tiers
     "rest_framework",
     "corsheaders",
-    # Applications du projet (ajoutées à partir de l'étape 3)
+    # Applications du projet
+    "apps.accounts",
+    "apps.core",
 ]
 
 MIDDLEWARE = [
@@ -55,6 +57,8 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+
+AUTH_USER_MODEL = "accounts.User"
 
 DATABASES = {
     "default": {
@@ -91,4 +95,7 @@ CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 REST_FRAMEWORK = {
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    # Authentification et permissions : volontairement non configurées (mission ultérieure).
+    "DEFAULT_AUTHENTICATION_CLASSES": [],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.AllowAny"],
 }
