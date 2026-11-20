@@ -3,6 +3,7 @@ Write-File ".gitignore" @'
 .env
 .env.*
 !.env.example
+!.env.*.example
 *.pem
 *.key
 
@@ -35,6 +36,6 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 
-# Déploiement
+# DÃ©ploiement
 backend/tmp/
 '@
