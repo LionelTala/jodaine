@@ -1,0 +1,7 @@
+# À placer dans le dossier public du frontend, sous le nom « .htaccess ».
+RewriteEngine On
+RewriteBase /
+RewriteRule ^index\.html$ - [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteCond %{REQUEST_FILENAME} !-d
+RewriteRule . /index.html [L]
