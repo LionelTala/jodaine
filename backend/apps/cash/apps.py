@@ -1,0 +1,8 @@
+"""Configuration de l'application caisse."""
+from django.apps import AppConfig
+
+
+class CashConfig(AppConfig):
+    default_auto_field = "django.db.models.BigAutoField"
+    name = "apps.cash"
+    verbose_name = "Caisse"

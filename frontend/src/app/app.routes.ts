@@ -1,3 +1,368 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { CanMatchFn, Routes } from '@angular/router';
+import { LandingPageComponent } from './pages/landing/landing-page.component';
 
-export const routes: Routes = [];
+import {
+  anyPermissionGuard,
+  authGuard,
+  guestGuard,
+  permissionGuard,
+  roleGuard,
+} from './core/auth/auth.guards';
+import { AuthService } from './core/auth/auth.service';
+import { AppLayoutComponent } from './layout/app-layout';
+
+/** La page d'accueil publique n'est servie qu'aux visiteurs non connectés. */
+const landingForVisitorsOnly: CanMatchFn = () => !inject(AuthService).isAuthenticated();
+
+export const routes: Routes = [
+  { path: '', component: LandingPageComponent, pathMatch: 'full', canMatch: [landingForVisitorsOnly] },
+  {
+    path: 'login',
+    canActivate: [guestGuard],
+    loadComponent: () => import('./features/auth/login').then((m) => m.LoginComponent),
+  },
+  {
+    path: '',
+    component: AppLayoutComponent,
+    canActivate: [authGuard],
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        data: { breadcrumb: 'Accueil' },
+        loadComponent: () => import('./features/home/home').then((m) => m.Home),
+      },
+      {
+        path: 'mot-de-passe',
+        data: { breadcrumb: 'Mon mot de passe' },
+        loadComponent: () =>
+          import('./features/auth/change-password').then((m) => m.ChangePasswordComponent),
+      },
+      {
+        path: 'stock',
+        pathMatch: 'full',
+        canActivate: [permissionGuard('stock.view')],
+        data: { breadcrumb: 'Tableau de bord' },
+        loadComponent: () =>
+          import('./features/stock/stock-dashboard').then((m) => m.StockDashboardComponent),
+      },
+      {
+        path: 'stock/produits',
+        canActivate: [permissionGuard('stock.view')],
+        data: { breadcrumb: 'Stock par produit' },
+        loadComponent: () =>
+          import('./features/stock/stock-products').then((m) => m.StockProductsComponent),
+      },
+      {
+        path: 'stock/alertes',
+        canActivate: [permissionGuard('stock.view')],
+        data: { breadcrumb: 'Alertes' },
+        loadComponent: () =>
+          import('./features/stock/stock-alerts').then((m) => m.StockAlertsComponent),
+      },
+      {
+        path: 'stock/entrees',
+        canActivate: [permissionGuard('stock.receive')],
+        data: { breadcrumb: 'Entrées' },
+        loadComponent: () =>
+          import('./features/stock/stock-receipts').then((m) => m.StockReceiptsComponent),
+      },
+      {
+        path: 'stock/sorties',
+        canActivate: [permissionGuard('stock.issue')],
+        data: { breadcrumb: 'Sorties' },
+        loadComponent: () =>
+          import('./features/stock/stock-issues').then((m) => m.StockIssuesComponent),
+      },
+      {
+        path: 'stock/mouvements',
+        canActivate: [permissionGuard('stock.history')],
+        data: { breadcrumb: 'Mouvements' },
+        loadComponent: () =>
+          import('./features/stock/stock-movements').then((m) => m.StockMovementsComponent),
+      },
+      {
+        path: 'stock/inventaires',
+        canActivate: [
+          anyPermissionGuard('stock.inventory_start', 'stock.inventory_validate', 'stock.history'),
+        ],
+        data: { breadcrumb: 'Inventaires' },
+        loadComponent: () =>
+          import('./features/stock/inventories-list').then((m) => m.InventoriesListComponent),
+      },
+      {
+        path: 'stock/inventaires/:id',
+        canActivate: [
+          anyPermissionGuard('stock.inventory_start', 'stock.inventory_validate', 'stock.history'),
+        ],
+        data: { breadcrumb: 'Détail inventaire' },
+        loadComponent: () =>
+          import('./features/stock/inventory-detail').then((m) => m.InventoryDetailComponent),
+      },
+      {
+        path: 'stock/emballages',
+        canActivate: [permissionGuard('stock.empties_view')],
+        data: { breadcrumb: 'Emballages vides', emptiesTab: 'Soldes' },
+        loadComponent: () =>
+          import('./features/stock/empties-levels').then((m) => m.EmptiesLevelsComponent),
+      },
+      {
+        path: 'stock/emballages/mouvements',
+        canActivate: [permissionGuard('stock.empties_view')],
+        data: { breadcrumb: 'Mouvements', emptiesTab: 'Mouvements' },
+        loadComponent: () =>
+          import('./features/stock/empties-movements').then((m) => m.EmptiesMovementsComponent),
+      },
+      {
+        path: 'stock/emballages/comptages',
+        canActivate: [permissionGuard('stock.empties_view')],
+        data: { breadcrumb: 'Comptages', emptiesTab: 'Comptages' },
+        loadComponent: () =>
+          import('./features/stock/empties-counts').then((m) => m.EmptiesCountsComponent),
+      },
+      {
+        path: 'stock/emballages/types',
+        canActivate: [permissionGuard('stock.empties_view')],
+        data: { breadcrumb: 'Types de contenant', emptiesTab: 'Types de contenant' },
+        loadComponent: () =>
+          import('./features/stock/empties-containers').then((m) => m.EmptiesContainersComponent),
+      },
+      {
+        path: 'clients',
+        canActivate: [permissionGuard('customers.view')],
+        data: { breadcrumb: 'Clients' },
+        loadComponent: () =>
+          import('./features/customers/customers-list').then((m) => m.CustomersListComponent),
+      },
+      {
+        path: 'clients/nouveau',
+        canActivate: [permissionGuard('customers.manage')],
+        data: { breadcrumb: 'Nouveau client' },
+        loadComponent: () =>
+          import('./features/customers/customer-form').then((m) => m.CustomerFormComponent),
+      },
+      {
+        path: 'clients/:id/modifier',
+        canActivate: [permissionGuard('customers.manage')],
+        data: { breadcrumb: 'Modification' },
+        loadComponent: () =>
+          import('./features/customers/customer-form').then((m) => m.CustomerFormComponent),
+      },
+      {
+        path: 'clients/:id',
+        canActivate: [permissionGuard('customers.view')],
+        data: { breadcrumb: 'Fiche client' },
+        loadComponent: () =>
+          import('./features/customers/customer-detail').then((m) => m.CustomerDetailComponent),
+      },
+      {
+        path: 'commandes',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Commandes' },
+        loadComponent: () =>
+          import('./features/orders/orders-list').then((m) => m.OrdersListComponent),
+      },
+      {
+        path: 'commandes/nouvelle',
+        canActivate: [permissionGuard('orders.create')],
+        data: { breadcrumb: 'Nouvelle commande' },
+        loadComponent: () =>
+          import('./features/orders/order-create').then((m) => m.OrderCreateComponent),
+      },
+      {
+        path: 'commandes/historique',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Historique commandes' },
+        loadComponent: () =>
+          import('./features/orders/order-history').then((m) => m.OrderHistoryComponent),
+      },
+      {
+        path: 'commandes/client/:customerId',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Commandes client' },
+        loadComponent: () =>
+          import('./features/orders/customer-orders').then((m) => m.CustomerOrdersComponent),
+      },
+      {
+        path: 'commandes/:id',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Fiche commande' },
+        loadComponent: () =>
+          import('./features/orders/order-detail').then((m) => m.OrderDetailComponent),
+      },
+      {
+        path: 'caisse',
+        canActivate: [permissionGuard('cash.view')],
+        data: { breadcrumb: 'Caisse' },
+        loadComponent: () =>
+          import('./features/cash/cash-dashboard').then((m) => m.CashDashboardComponent),
+      },
+      {
+        path: 'caisse/operations',
+        canActivate: [permissionGuard('cash.view')],
+        data: { breadcrumb: 'Opérations de caisse' },
+        loadComponent: () =>
+          import('./features/cash/cash-operations').then((m) => m.CashOperationsComponent),
+      },
+      {
+        path: 'caisse/operations/:id',
+        canActivate: [permissionGuard('cash.view')],
+        data: { breadcrumb: 'Détail opération' },
+        loadComponent: () =>
+          import('./features/cash/cash-movement-detail').then(
+            (m) => m.CashMovementDetailComponent,
+          ),
+      },
+      {
+        path: 'banque',
+        canActivate: [permissionGuard('banking.view')],
+        data: { breadcrumb: 'Banque' },
+        loadComponent: () =>
+          import('./features/banking/banking-dashboard').then(
+            (m) => m.BankingDashboardComponent,
+          ),
+      },
+      {
+        path: 'banque/operations',
+        canActivate: [permissionGuard('banking.view')],
+        data: { breadcrumb: 'Opérations bancaires' },
+        loadComponent: () =>
+          import('./features/banking/banking-operations').then(
+            (m) => m.BankingOperationsComponent,
+          ),
+      },
+      {
+        path: 'banque/operations/:id',
+        canActivate: [permissionGuard('banking.view')],
+        data: { breadcrumb: 'Détail opération bancaire' },
+        loadComponent: () =>
+          import('./features/banking/banking-transaction-detail').then(
+            (m) => m.BankingTransactionDetailComponent,
+          ),
+      },
+      {
+        path: 'banque/rapports',
+        canActivate: [permissionGuard('banking.view')],
+        data: { breadcrumb: 'Rapports bancaires' },
+        loadComponent: () =>
+          import('./features/banking/banking-reports').then(
+            (m) => m.BankingReportsComponent,
+          ),
+      },
+      {
+        path: 'catalogue',
+        canActivate: [permissionGuard('products.view')],
+        data: { breadcrumb: 'Catalogue' },
+        children: [
+          {
+            path: '',
+            pathMatch: 'full',
+            redirectTo: 'produits',
+          },
+          {
+            path: 'marques',
+            data: { breadcrumb: 'Marques' },
+            loadComponent: () =>
+              import('./features/catalog/brands').then((m) => m.BrandsComponent),
+          },
+          {
+            path: 'categories',
+            data: { breadcrumb: 'Catégories' },
+            loadComponent: () =>
+              import('./features/catalog/categories').then((m) => m.CategoriesComponent),
+          },
+          {
+            path: 'produits',
+            data: { breadcrumb: 'Produits' },
+            loadComponent: () =>
+              import('./features/catalog/products-list').then((m) => m.ProductsListComponent),
+          },
+          {
+            path: 'produits/nouveau',
+            canActivate: [permissionGuard('products.manage')],
+            data: { breadcrumb: 'Nouveau produit' },
+            loadComponent: () =>
+              import('./features/catalog/product-form').then((m) => m.ProductFormComponent),
+          },
+          {
+            path: 'produits/:id/modifier',
+            canActivate: [permissionGuard('products.manage')],
+            data: {
+              breadcrumb: 'Modification',
+              breadcrumbKey: 'product',
+              breadcrumbParam: 'id',
+            },
+            loadComponent: () =>
+              import('./features/catalog/product-form').then((m) => m.ProductFormComponent),
+          },
+          {
+            path: 'produits/:id',
+            data: { breadcrumb: 'Fiche produit' },
+            loadComponent: () =>
+              import('./features/catalog/product-detail').then((m) => m.ProductDetailComponent),
+          },
+        ],
+      },
+      {
+        path: 'utilisateurs',
+        canActivate: [roleGuard('SUPER_ADMIN', 'ADMIN')],
+        data: { breadcrumb: 'Utilisateurs' },
+        children: [
+          {
+            path: '',
+            pathMatch: 'full',
+            loadComponent: () =>
+              import('./features/users/users-list').then((m) => m.UsersListComponent),
+          },
+          {
+            path: 'nouveau',
+            data: { breadcrumb: 'Nouvel utilisateur' },
+            loadComponent: () =>
+              import('./features/users/user-form').then((m) => m.UserFormComponent),
+          },
+          {
+            path: 'historique',
+            data: { breadcrumb: 'Historique' },
+            loadComponent: () =>
+              import('./features/users/audit-history').then((m) => m.AuditHistoryComponent),
+          },
+          {
+            path: ':id',
+            data: { breadcrumb: 'Fiche utilisateur' },
+            children: [
+              {
+                path: '',
+                pathMatch: 'full',
+                loadComponent: () =>
+                  import('./features/users/users-list').then((m) => m.UsersListComponent),
+              },
+              {
+                path: 'modifier',
+                data: { breadcrumb: 'Modification' },
+                loadComponent: () =>
+                  import('./features/users/user-form').then((m) => m.UserFormComponent),
+              },
+              {
+                path: 'permissions',
+                data: { breadcrumb: 'Permissions' },
+                loadComponent: () =>
+                  import('./features/users/user-permissions').then((m) => m.UserPermissionsComponent),
+              },
+              {
+                path: 'historique',
+                data: { breadcrumb: 'Historique' },
+                loadComponent: () =>
+                  import('./features/users/audit-history').then((m) => m.AuditHistoryComponent),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
+  {
+    path: '**',
+    redirectTo: '',
+  },
+];

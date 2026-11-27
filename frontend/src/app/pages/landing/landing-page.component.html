@@ -1,0 +1,176 @@
+<div class="landing-shell">
+  <!-- 1. NAVBAR TRÈS SIMPLE -->
+  <header class="navbar" role="banner">
+    <div class="container navbar__inner">
+      <a routerLink="/" class="navbar__brand" aria-label="Jodaine Africa — Accueil">
+        <img
+          [src]="logoSrc"
+          alt="Logo officiel Jodaine Africa"
+          class="navbar__logo"
+        />
+      </a>
+
+      <a routerLink="/login" class="btn-connexion">
+        Connexion
+      </a>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- 3. HERO TYPOGRAPHIQUE SANS IMAGE -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero__bg" aria-hidden="true">
+        <span class="hero__orb hero__orb--top"></span>
+        <span class="hero__orb hero__orb--bottom"></span>
+        <svg class="hero__curves" viewBox="0 0 1440 520" preserveAspectRatio="none">
+          <path
+            class="hero__curve-orange"
+            d="M-60,445 C290,340 560,470 920,255 C1150,115 1310,145 1500,70"
+          />
+          <path
+            class="hero__curve-blue"
+            d="M-40,485 C340,395 620,490 980,310 C1190,205 1340,210 1500,150"
+          />
+          <!-- Motifs discrets inspirés du graphique ascendant du logo -->
+          <g class="hero__bars">
+            <rect x="1120" y="310" width="18" height="70" rx="4" />
+            <rect x="1152" y="275" width="18" height="105" rx="4" />
+            <rect x="1184" y="235" width="18" height="145" rx="4" />
+            <rect x="1216" y="185" width="18" height="195" rx="4" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="container hero__content">
+        <h1 id="hero-title" class="hero__title">
+          Votre partenaire privilégié pour
+          <span class="hero__highlight">toutes vos boissons</span> !
+        </h1>
+        <p class="hero__subtitle">
+          Une large sélection de grandes marques pour répondre à vos besoins.
+        </p>
+      </div>
+    </section>
+
+    <!-- 4. SECTION PRINCIPALE — NOS TROIS PARTENAIRES -->
+    <section class="partners" aria-labelledby="partners-heading">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-header__tag">Nos partenaires</span>
+          <h2 id="partners-heading" class="section-header__title">
+            Trois grandes maisons au cœur de notre distribution
+          </h2>
+        </div>
+
+        <div class="partners__grid">
+          @for (partner of partners(); track partner.id) {
+            <article class="partner-card">
+              <div class="partner-card__media">
+                <img
+                  [src]="partner.imageSrc"
+                  [alt]="partner.imageAlt"
+                  class="partner-card__img"
+                  loading="lazy"
+                />
+              </div>
+
+              <div class="partner-card__body">
+                <h3 class="partner-card__title">{{ partner.title }}</h3>
+                <ul class="partner-card__list">
+                  @for (product of partner.products; track product) {
+                    <li class="partner-card__item">
+                      <span class="partner-card__dot" aria-hidden="true"></span>
+                      <span>{{ product }}</span>
+                    </li>
+                  }
+                </ul>
+              </div>
+            </article>
+          }
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. SECTION CONTACT -->
+    <section class="contact" aria-labelledby="contact-heading">
+      <div class="container">
+        <div class="contact__card">
+          <div class="contact__intro">
+            <span class="section-header__tag">Contact</span>
+            <h2 id="contact-heading" class="contact__title">
+              Contactez Jodaine Africa
+            </h2>
+            <p class="contact__lead">
+              Joignez notre équipe commerciale ou rendez-vous directement à notre dépôt à Douala.
+            </p>
+          </div>
+
+          <div class="contact__details">
+            <div class="contact__block">
+              <span class="contact__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+                </svg>
+              </span>
+              <div>
+                <p class="contact__label">Téléphones</p>
+                <div class="contact__phones">
+                  <a href="tel:+237686599709" class="contact__phone-link">686 599 709</a>
+                  <span class="contact__sep" aria-hidden="true">•</span>
+                  <a href="tel:+237652935517" class="contact__phone-link">652 935 517</a>
+                </div>
+              </div>
+            </div>
+
+            <div class="contact__block">
+              <span class="contact__icon contact__icon--pin" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
+              </span>
+              <div>
+                <p class="contact__label">Adresse du dépôt</p>
+                <p class="contact__address">
+                  Douala — Japoma, fin goudron Rail, au lieu-dit Carrefour Angello.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 6. FOOTER -->
+  <footer class="footer" role="contentinfo">
+    <div class="container footer__inner">
+      <div class="footer__brand">
+        <img
+          [src]="logoSrc"
+          alt="Logo officiel Jodaine Africa"
+          class="footer__logo"
+        />
+        <p class="footer__moderation">À consommer avec modération</p>
+      </div>
+
+      <div class="footer__info">
+        <div class="footer__phones">
+          <a href="tel:+237686599709" class="footer__link">686 599 709</a>
+          <span>/</span>
+          <a href="tel:+237652935517" class="footer__link">652 935 517</a>
+        </div>
+        <p class="footer__address">
+          Douala — Japoma, fin goudron Rail, au lieu-dit Carrefour Angello.
+        </p>
+      </div>
+    </div>
+
+    <div class="footer__bottom">
+      <div class="container footer__bottom-inner">
+        <p>© {{ currentYear }} Jodaine Africa. Tous droits réservés.</p>
+        <p class="footer__moderation-sub">À consommer avec modération</p>
+      </div>
+    </div>
+  </footer>
+</div>

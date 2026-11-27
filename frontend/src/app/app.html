@@ -1,18 +1,2 @@
-<main>
-  <h1>JODAINE AFRICA</h1>
-  <p>Fondations techniques en place.</p>
-
-  <section aria-live="polite">
-    @if (loading()) {
-      <p>Vérification de l’API…</p>
-    }
-    @if (health(); as h) {
-      <p>API : {{ h.status }} (version {{ h.api_version }}) · Base de données : {{ h.database }}</p>
-    }
-    @if (error(); as e) {
-      <p role="alert">{{ e.message }}</p>
-      <button type="button" (click)="check()">Réessayer</button>
-    }
-  </section>
-</main>
+<app-toast-container />
 <router-outlet />

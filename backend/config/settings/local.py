@@ -1,6 +1,9 @@
-"""Développement local."""
-from .base import *  # noqa: F401,F403
+from .base import *  # noqa
 
-DEBUG = env.bool("DEBUG", default=True)
-ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["localhost", "127.0.0.1"])
-CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=["http://localhost:4200"])
+DEBUG = True
+
+SESSION_COOKIE_SECURE = False
+CSRF_COOKIE_SECURE = False
+
+CORS_ALLOWED_ORIGINS = ["http://localhost:4200", "http://192.168.1.123:4200"]
+CSRF_TRUSTED_ORIGINS = ["http://localhost:4200", "http://192.168.1.123:4200"]

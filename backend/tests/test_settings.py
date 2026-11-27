@@ -12,7 +12,6 @@ PRODUCTION_MODULE = "config.settings.production"
 
 
 def load_production(remove=(), **extra):
-    """Importe les settings de production avec un environnement contrôlé."""
     env = {"ALLOWED_HOSTS": "api.jodaineafrica.com"}
     env.update(extra)
     with patch.dict(os.environ, env):
@@ -38,8 +37,19 @@ class BaseSettingsTests(SimpleTestCase):
     def test_database_is_postgresql(self):
         self.assertEqual(settings.DATABASES["default"]["ENGINE"], "django.db.backends.postgresql")
 
-    def test_no_authentication_configured_yet(self):
-        self.assertEqual(settings.REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"], [])
+    def test_session_authentication_is_configured(self):
+        # Remplace l'ancien test « aucune authentification » : la mission
+        # a précisément pour but de configurer l'authentification par session.
+        self.assertEqual(
+            settings.REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"],
+            ["apps.accounts.auth.CsrfSessionAuthentication"],
+        )
+
+    def test_default_permission_is_authenticated(self):
+        self.assertEqual(
+            settings.REST_FRAMEWORK["DEFAULT_PERMISSION_CLASSES"],
+            ["rest_framework.permissions.IsAuthenticated"],
+        )
 
 
 class ProductionSettingsTests(SimpleTestCase):
