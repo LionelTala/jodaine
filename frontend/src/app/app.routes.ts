@@ -15,15 +15,35 @@ import { AppLayoutComponent } from './layout/app-layout';
 /** La page d'accueil publique n'est servie qu'aux visiteurs non connectés. */
 const landingForVisitorsOnly: CanMatchFn = () => !inject(AuthService).isAuthenticated();
 
+/** Intercepte uniquement les utilisateurs déjà connectés sur la racine /. */
+const authenticatedUserOnly: CanMatchFn = () => inject(AuthService).isAuthenticated();
+
 export const routes: Routes = [
-  { path: '', component: LandingPageComponent, pathMatch: 'full', canMatch: [landingForVisitorsOnly] },
+  {
+    path: '',
+    pathMatch: 'full',
+    canMatch: [authenticatedUserOnly],
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        redirectTo: '/app',
+      },
+    ],
+  },
+  {
+    path: '',
+    component: LandingPageComponent,
+    pathMatch: 'full',
+    canMatch: [landingForVisitorsOnly],
+  },
   {
     path: 'login',
     canActivate: [guestGuard],
     loadComponent: () => import('./features/auth/login').then((m) => m.LoginComponent),
   },
   {
-    path: '',
+    path: 'app',
     component: AppLayoutComponent,
     canActivate: [authGuard],
     children: [

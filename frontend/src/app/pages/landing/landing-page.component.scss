@@ -12,16 +12,35 @@
 
   display: block;
   width: 100%;
-  overflow-x: clip;
+  max-width: 100vw;
+  overflow-x: hidden;
+  isolation: isolate;
   color: var(--text-dark);
   background-color: var(--surface-white);
+}
+
+/* ✅ Sécurité globale contre le débordement horizontal */
+:host *,
+:host *::before,
+:host *::after {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+img,
+svg {
+  max-width: 100%;
 }
 
 .container {
   width: 100%;
   max-width: 1200px;
   margin-inline: auto;
-  padding-inline: 1.25rem;
+  padding-inline: 1rem;
+
+  @media (min-width: 360px) {
+    padding-inline: 1.25rem;
+  }
 
   @media (min-width: 768px) {
     padding-inline: 2rem;
@@ -33,6 +52,7 @@
   position: sticky;
   top: 0;
   z-index: 40;
+  width: 100%;
   background-color: rgba(6, 19, 38, 0.96);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -41,14 +61,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.5rem;
     min-height: 4.5rem;
+    min-width: 0;
   }
 
   &__brand {
     display: inline-flex;
     align-items: center;
-    flex-shrink: 0;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
     text-decoration: none;
   }
 
@@ -56,7 +79,7 @@
     display: block;
     height: 2.35rem;
     width: auto;
-    max-width: 165px;
+    max-width: 100%;
     object-fit: contain;
 
     @media (min-width: 768px) {
@@ -71,16 +94,21 @@
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  padding: 0.55rem 1.1rem;
+  padding: 0.55rem 0.9rem;
   border-radius: 0.5rem;
   background-color: var(--brand-orange);
   color: #ffffff;
   font-weight: 700;
-  font-size: 0.875rem;
+  font-size: 0.85rem;
   line-height: 1.2;
   text-decoration: none;
   white-space: nowrap;
   transition: background-color 0.2s ease, transform 0.2s ease;
+
+  @media (min-width: 400px) {
+    padding: 0.55rem 1.1rem;
+    font-size: 0.875rem;
+  }
 
   @media (min-width: 768px) {
     padding: 0.65rem 1.4rem;
@@ -102,6 +130,8 @@
 .hero {
   position: relative;
   overflow: hidden;
+  width: 100%;
+  max-width: 100vw;
   background: radial-gradient(circle at 82% 20%, rgba(14, 77, 164, 0.55), transparent 55%),
               linear-gradient(135deg, var(--bg-deep-blue) 0%, var(--bg-deep-blue-2) 60%, #091d3b 100%);
   color: #ffffff;
@@ -112,9 +142,10 @@
   }
 
   &__bg {
-    position: inset 0;
     position: absolute;
     inset: 0;
+    width: 100%;
+    height: 100%;
     pointer-events: none;
     overflow: hidden;
   }
@@ -144,6 +175,7 @@
   &__curves {
     position: absolute;
     inset: 0;
+    display: block;
     width: 100%;
     height: 100%;
   }
@@ -180,6 +212,7 @@
     font-weight: 800;
     line-height: 1.12;
     letter-spacing: -0.025em;
+    overflow-wrap: break-word;
   }
 
   &__highlight {
@@ -199,6 +232,7 @@
 .partners {
   padding-block: 4rem;
   background-color: var(--surface-light);
+  width: 100%;
 
   @media (min-width: 768px) {
     padding-block: 5.5rem;
@@ -236,6 +270,7 @@
     font-weight: 800;
     line-height: 1.2;
     color: var(--text-dark);
+    overflow-wrap: break-word;
   }
 }
 
@@ -269,6 +304,7 @@
   &__img {
     width: 100%;
     height: 100%;
+    max-width: 100%;
     display: block;
     object-fit: cover;
     object-position: center;
@@ -294,6 +330,7 @@
     font-weight: 800;
     letter-spacing: 0.02em;
     color: var(--bg-deep-blue-2);
+    overflow-wrap: break-word;
   }
 
   &__list {
@@ -326,6 +363,7 @@
 .contact {
   padding-block: 4rem;
   background-color: var(--surface-white);
+  width: 100%;
 
   @media (min-width: 768px) {
     padding-block: 5rem;
@@ -354,6 +392,7 @@
     font-size: clamp(1.45rem, 2.8vw, 2rem);
     font-weight: 800;
     color: var(--text-dark);
+    overflow-wrap: break-word;
   }
 
   &__lead {
@@ -366,12 +405,14 @@
     display: flex;
     flex-direction: column;
     gap: 1.5rem;
+    min-width: 0;
   }
 
   &__block {
     display: flex;
     align-items: flex-start;
     gap: 1rem;
+    min-width: 0;
   }
 
   &__icon {
@@ -407,6 +448,7 @@
     font-weight: 700;
     color: var(--brand-blue);
     text-decoration: none;
+    overflow-wrap: break-word;
 
     &:hover {
       color: var(--brand-orange);
@@ -425,6 +467,7 @@
     font-weight: 600;
     line-height: 1.55;
     color: var(--text-dark);
+    overflow-wrap: break-word;
   }
 }
 
@@ -433,6 +476,7 @@
   background-color: var(--bg-deep-blue);
   color: #ffffff;
   border-top: 3px solid var(--brand-orange);
+  width: 100%;
 
   &__inner {
     padding-block: 2.5rem;
@@ -451,13 +495,18 @@
     display: flex;
     flex-direction: column;
     gap: 0.6rem;
+    min-width: 0;
   }
 
   &__logo {
     height: 2.5rem;
     width: auto;
-    max-width: 190px;
+    max-width: 100%;
     object-fit: contain;
+
+    @media (min-width: 768px) {
+      max-width: 190px;
+    }
   }
 
   &__moderation {
@@ -471,6 +520,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.45rem;
+    min-width: 0;
 
     @media (min-width: 768px) {
       text-align: right;
@@ -501,6 +551,7 @@
     margin: 0;
     font-size: 0.9rem;
     color: rgba(255, 255, 255, 0.8);
+    overflow-wrap: break-word;
   }
 
   &__bottom {
