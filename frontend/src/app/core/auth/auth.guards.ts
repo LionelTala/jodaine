@@ -34,7 +34,7 @@ export const guestGuard: CanActivateFn = () => {
 
   const evaluate = (): boolean | ReturnType<Router['createUrlTree']> => {
     if (auth.isAuthenticated()) {
-      return router.createUrlTree(['/app']);
+      return router.createUrlTree(['/accueil']);
     }
     return true;
   };
@@ -58,7 +58,7 @@ export function roleGuard(...allowedRoles: UserRole[]): CanActivateFn {
       if (auth.hasRole(...allowedRoles)) {
         return true;
       }
-      return router.createUrlTree(['/app']);
+      return router.createUrlTree(['/accueil']);
     };
 
     if (auth.status() === 'unknown') {
@@ -89,7 +89,7 @@ export function permissionGuard(code: string): CanActivateFn {
       }
 
       toast.error("Vous n'avez pas les droits nécessaires.");
-      return router.createUrlTree(['/app']);
+      return router.createUrlTree(['/accueil']);
     };
 
     if (auth.status() === 'unknown') {
@@ -120,7 +120,7 @@ export function anyPermissionGuard(...codes: string[]): CanActivateFn {
       }
 
       toast.error("Vous n'avez pas les droits nécessaires.");
-      return router.createUrlTree(['/app']);
+      return router.createUrlTree(['/accueil']);
     };
 
     if (auth.status() === 'unknown') {

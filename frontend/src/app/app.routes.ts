@@ -1,5 +1,5 @@
 import { inject } from '@angular/core';
-import { CanMatchFn, Routes } from '@angular/router';
+import { CanActivateFn, CanMatchFn, Router, Routes } from '@angular/router';
 import { LandingPageComponent } from './pages/landing/landing-page.component';
 
 import {
@@ -15,27 +15,20 @@ import { AppLayoutComponent } from './layout/app-layout';
 /** La page d'accueil publique n'est servie qu'aux visiteurs non connectés. */
 const landingForVisitorsOnly: CanMatchFn = () => !inject(AuthService).isAuthenticated();
 
-/** Intercepte uniquement les utilisateurs déjà connectés sur la racine /. */
-const authenticatedUserOnly: CanMatchFn = () => inject(AuthService).isAuthenticated();
+/** Redirige un utilisateur déjà connecté vers /accueil lorsqu'il ouvre /. */
+const redirectAuthenticatedFromRoot: CanActivateFn = () => {
+  const auth = inject(AuthService);
+  const router = inject(Router);
+  return auth.isAuthenticated() ? router.createUrlTree(['/accueil']) : true;
+};
 
 export const routes: Routes = [
-  {
-    path: '',
-    pathMatch: 'full',
-    canMatch: [authenticatedUserOnly],
-    children: [
-      {
-        path: '',
-        pathMatch: 'full',
-        redirectTo: '/app',
-      },
-    ],
-  },
   {
     path: '',
     component: LandingPageComponent,
     pathMatch: 'full',
     canMatch: [landingForVisitorsOnly],
+    canActivate: [redirectAuthenticatedFromRoot],
   },
   {
     path: 'login',
@@ -43,13 +36,17 @@ export const routes: Routes = [
     loadComponent: () => import('./features/auth/login').then((m) => m.LoginComponent),
   },
   {
-    path: 'app',
+    path: '',
     component: AppLayoutComponent,
     canActivate: [authGuard],
     children: [
       {
         path: '',
         pathMatch: 'full',
+        redirectTo: 'accueil',
+      },
+      {
+        path: 'accueil',
         data: { breadcrumb: 'Accueil' },
         loadComponent: () => import('./features/home/home').then((m) => m.Home),
       },

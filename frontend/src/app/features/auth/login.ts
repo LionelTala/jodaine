@@ -645,7 +645,7 @@ export class LoginComponent implements OnInit, OnDestroy {
           this.toast.success(`Bienvenue, ${displayName} !`);
 
           const rawReturn = this.route.snapshot.queryParamMap.get('returnUrl');
-          const safeReturn = sanitizeReturnUrl(rawReturn) ?? '/app';
+          const safeReturn = sanitizeReturnUrl(rawReturn) ?? '/accueil';
           void this.router.navigateByUrl(safeReturn);
         },
         error: (err: ApiError) => {
