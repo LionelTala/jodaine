@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "apps.cash",
     "apps.banking",
     "apps.dashboard",
+    "apps.procurement",
 ]
 
 MIDDLEWARE = [
@@ -119,6 +120,9 @@ CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=["http://localho
 AUTH_MAX_FAILURES = env.int("AUTH_MAX_FAILURES", default=5)
 AUTH_WINDOW_SECONDS = env.int("AUTH_WINDOW_SECONDS", default=900)
 BEHIND_PROXY = env.bool("BEHIND_PROXY", default=False)
+
+# --- Approvisionnements ---
+PROCUREMENT_HISTORY_DAYS = env.int("PROCUREMENT_HISTORY_DAYS", default=30)
 
 # --- DRF ---
 REST_FRAMEWORK = {

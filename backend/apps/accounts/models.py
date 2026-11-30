@@ -156,6 +156,8 @@ class AuditLog(models.Model):
         BANK_WITHDRAWAL_CREATED = "bank_withdrawal_created", _("Création de retrait bancaire")
         BANK_TRANSACTION_CANCELLED = "bank_transaction_cancelled", _("Annulation de transaction bancaire")
         BANK_COUNTER_OPERATION = "bank_counter_operation", _("Contre-opération bancaire")
+        # Actions approvisionnements (Mission 12 B1)
+        PROCUREMENT_PDF_GENERATED = "procurement_pdf_generated", _("Génération de bon d'approvisionnement")
     action = models.CharField(max_length=64, choices=Action.choices, db_index=True)
     actor = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name="audit_actions",

@@ -244,6 +244,68 @@ def customer_detail_view(request, customer_id):
 
 
 @api_view(["GET"])
+def customer_statistics_view(request, customer_id):
+    _require(request, "customers.view")
+    _require(request, "orders.view")
+    try:
+        customer = Customer.objects.get(pk=customer_id)
+    except Customer.DoesNotExist:
+        raise ApiError("not_found", 404)
+    try:
+        data = services.customer_statistics(
+            customer,
+            date_from=request.query_params.get("date_from"),
+            date_to=request.query_params.get("date_to"),
+        )
+    except services.CustomerError as exc:
+        return build_error(
+            "validation_error", 400,
+            errors={exc.field or "detail": [exc.message]},
+        )
+    return Response(data)
+
+
+@api_view(["GET"])
+def customer_orders_view(request, customer_id):
+    _require(request, "customers.view")
+    _require(request, "orders.view")
+    try:
+        customer = Customer.objects.get(pk=customer_id)
+    except Customer.DoesNotExist:
+        raise ApiError("not_found", 404)
+    try:
+        qs = services.customer_orders(
+            customer,
+            date_from=request.query_params.get("date_from"),
+            date_to=request.query_params.get("date_to"),
+            ordering=request.query_params.get("ordering") or "-created_at",
+        )
+    except services.CustomerError as exc:
+        return build_error(
+            "validation_error", 400,
+            errors={exc.field or "detail": [exc.message]},
+        )
+    count, page, page_size, rows = _paginate(request, qs)
+    return Response({
+        "count": count, "page": page, "page_size": page_size,
+        "results": [
+            {
+                "id": o.pk,
+                "reference": o.reference,
+                "created_at": o.created_at.isoformat(),
+                "status": o.status,
+                "payment_status": o.payment_status,
+                "lines_count": o.lines_count,
+                "total_paid": str(o.total_paid),
+                "total_discount": str(o.total_discount),
+                "detail_url": f"/api/v1/orders/{o.pk}/",
+            }
+            for o in rows
+        ],
+    })
+
+
+@api_view(["GET"])
 def customer_history_view(request, customer_id):
     _require(request, "customers.view")
     try:
