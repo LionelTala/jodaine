@@ -1,4 +1,4 @@
-import { provideHttpClient } from '@angular/common/http';
+﻿import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
@@ -335,7 +335,7 @@ describe('Module Clientèle (Mission 07 B1 — F1-A / F1-B / F1-C)', () => {
     const text = fixture.nativeElement.textContent as string;
     expect(text).toContain('Boutique Soleil');
     expect(text).toContain('Création du client');
-    expect(text).toContain('Aucune statistique fictive');
+    expect(text).toContain('Statistiques et activité commerciale');
 
     const allButtons: HTMLButtonElement[] = Array.from(
       fixture.nativeElement.querySelectorAll('button'),

@@ -1,4 +1,4 @@
-import { Component } from '@angular/core';
+﻿import { Component } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
@@ -73,7 +73,8 @@ describe('Navigation et cadre de l application (Mission 04 — Tâche T1)', () =
             component: AppLayoutComponent,
             data: { breadcrumb: 'Accueil' },
             children: [
-              { path: '', pathMatch: 'full', component: StubLeafComponent },
+              { path: '', pathMatch: 'full', redirectTo: 'accueil' },
+              { path: 'accueil', component: StubLeafComponent },
               {
                 path: 'sans-fil',
                 component: StubLeafComponent,
@@ -138,7 +139,6 @@ describe('Navigation et cadre de l application (Mission 04 — Tâche T1)', () =
     for (const forbidden of [
       'Stocks',
       'Ventes',
-      'Approvisionnements',
       'Rapports',
       'Documents',
     ]) {

@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, input, output, signal } from '@angular/core';
+﻿import { Component, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
 
 import {
   BankSummary,
@@ -444,6 +444,13 @@ export class BankingOperationFormComponent implements OnInit {
     }
   }
 
+  @HostListener('document:keydown.escape')
+  protected onEscapeKey(): void {
+    if (!this.submitting()) {
+      this.cancelledForm.emit();
+    }
+  }
+
   private todayIso(): string {
     const d = new Date();
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -528,7 +535,7 @@ export class BankingOperationFormComponent implements OnInit {
 
     const normalizedAmount = this.normalizeDecimal(this.amount());
     const file = this.selectedFile();
-    
+
     let hasClientError = false;
 
     if (!normalizedAmount) {
@@ -542,12 +549,8 @@ export class BankingOperationFormComponent implements OnInit {
     }
 
     if (hasClientError || !normalizedAmount || !file) {
-    
       return;
     }
-
-    
-
 
     this.submitting.set(true);
 

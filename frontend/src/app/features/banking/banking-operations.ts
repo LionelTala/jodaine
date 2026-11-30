@@ -56,11 +56,21 @@ import { BankingOperationFormComponent } from './banking-operation-form';
       </app-page-header>
 
       @if (activeFormDirection(); as formDir) {
-        <app-banking-operation-form
-          [direction]="formDir"
-          (created)="onOperationCreated()"
-          (cancelledForm)="closeForm()"
-        />
+        <div
+          class="jd-bank-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          [attr.aria-label]="formDir === 'DEPOSIT' ? 'Nouveau dépôt bancaire' : 'Nouveau retrait bancaire'"
+          (click)="closeForm()"
+        >
+          <div class="jd-bank-modal-dialog" (click)="$event.stopPropagation()">
+            <app-banking-operation-form
+              [direction]="formDir"
+              (created)="onOperationCreated()"
+              (cancelledForm)="closeForm()"
+            />
+          </div>
+        </div>
       }
 
       @if (viewerTransaction(); as vTx) {
@@ -785,6 +795,27 @@ import { BankingOperationFormComponent } from './banking-operation-form';
       .jd-header-actions .jd-btn-secondary {
         flex: 1 1 auto;
       }
+    }
+
+    .jd-bank-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+
+    .jd-bank-modal-dialog {
+      width: min(100%, 42rem);
+      max-height: 92dvh;
+      overflow-y: auto;
+      border-radius: 12px;
+      box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
     }
   `],
 })

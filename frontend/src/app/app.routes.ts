@@ -376,6 +376,15 @@ export const routes: Routes = [
           },
         ],
       },
+      {
+        path: 'approvisionnements',
+        canActivate: [permissionGuard('procurement.view')],
+        data: { breadcrumb: 'Approvisionnements' },
+        loadComponent: () =>
+          import('./features/procurement/procurement-page').then(
+            (m) => m.ProcurementPageComponent,
+          ),
+      },
     ],
   },
   {

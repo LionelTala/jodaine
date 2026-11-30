@@ -1,3 +1,4 @@
+﻿import { HttpErrorResponse } from '@angular/common/http';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
@@ -10,6 +11,22 @@ import {
 } from '../../core/customers/customers.api';
 import { ToastService } from '../../core/toast/toast';
 import { PageHeaderComponent } from '../../shared/page-header';
+import { CustomerOrdersHistoryComponent } from './customer-orders-history';
+import {
+  CUSTOMER_PERIOD_OPTIONS,
+  formatDoualaDateTime,
+  formatFcfaAmount,
+  resolvePeriodDates,
+} from './customer-statistics-dates';
+import {
+  CustomerOrderHistoryItem,
+  CustomerOrderOrdering,
+  CustomerPeriodPreset,
+  CustomerStatisticsSummary,
+  CustomerTopProduct,
+} from './customer-statistics.model';
+import { CustomerStatisticsService } from './customer-statistics.service';
+import { CustomerTopProductsComponent } from './customer-top-products';
 
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -54,7 +71,12 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
 
 @Component({
   selector: 'app-customer-detail',
-  imports: [RouterLink, PageHeaderComponent],
+  imports: [
+    RouterLink,
+    PageHeaderComponent,
+    CustomerTopProductsComponent,
+    CustomerOrdersHistoryComponent,
+  ],
   template: `
     <section class="customer-detail-page">
       <app-page-header
@@ -192,14 +214,181 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
             <h2 class="card-title">Notes internes</h2>
             <p class="notes-body">{{ item.notes || 'Aucune note interne enregistrée.' }}</p>
           </article>
-
-          <article class="info-card info-card--span-2" data-section="commercial-extension">
-            <h2 class="card-title">Suivi commercial</h2>
-            <p class="commercial-placeholder">
-              Les informations commerciales (commandes, montants d'achat et historique des commandes) seront intégrées avec le module commandes. Aucune statistique fictive n'est affichée.
-            </p>
-          </article>
         </div>
+
+        <hr class="section-divider" />
+
+        <section
+          class="stats-section"
+          aria-labelledby="customer-stats-title"
+          data-section="commercial-statistics"
+        >
+          <div class="stats-section__head">
+            <div>
+              <h2 id="customer-stats-title" class="section-heading">
+                Statistiques et activité commerciale
+              </h2>
+              <p class="section-subtitle">
+                Indicateurs issus des commandes enregistrées (fuseau Africa/Douala).
+              </p>
+            </div>
+
+            <div class="period-filter-box">
+              <label class="period-label" for="stats-period-select">Période</label>
+              <select
+                id="stats-period-select"
+                class="period-select"
+                [value]="selectedPeriod()"
+                [disabled]="!canViewStats() || loadingStats()"
+                (change)="onPeriodChange($any($event.target).value)"
+              >
+                @for (opt of periodOptions; track opt.value) {
+                  <option [value]="opt.value">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+          </div>
+
+          @if (selectedPeriod() === 'CUSTOM') {
+            <div class="custom-dates-bar" role="group" aria-label="Période personnalisée">
+              <div class="date-field">
+                <label class="date-label" for="stats-date-from">Date de début</label>
+                <input
+                  id="stats-date-from"
+                  type="date"
+                  class="date-input"
+                  [value]="customDateFrom()"
+                  [disabled]="!canViewStats() || loadingStats()"
+                  (change)="onCustomDateChange('from', $any($event.target).value)"
+                />
+              </div>
+              <div class="date-field">
+                <label class="date-label" for="stats-date-to">Date de fin</label>
+                <input
+                  id="stats-date-to"
+                  type="date"
+                  class="date-input"
+                  [value]="customDateTo()"
+                  [disabled]="!canViewStats() || loadingStats()"
+                  (change)="onCustomDateChange('to', $any($event.target).value)"
+                />
+              </div>
+              @if (customDateError(); as dErr) {
+                <p class="date-validation-error" role="alert">{{ dErr }}</p>
+              }
+            </div>
+          }
+
+          @if (!canViewStats()) {
+            <div class="state-card state-card--compact" role="status">
+              <p class="state-title">Consultation commerciale non autorisée</p>
+              <p class="state-desc">
+                L’accès aux statistiques commerciales requiert les permissions clients et commandes.
+              </p>
+            </div>
+          } @else if (statsForbidden()) {
+            <div class="state-card state-card--error state-card--compact" role="alert">
+              <p class="state-title">Accès refusé (403)</p>
+              <p class="state-desc">
+                {{ statsError() || 'Vous ne disposez pas des droits nécessaires pour consulter ces statistiques.' }}
+              </p>
+            </div>
+          } @else if (loadingStats()) {
+            <div class="state-card state-card--compact" role="status" aria-live="polite">
+              <div class="spinner" aria-hidden="true"></div>
+              <p class="state-desc">Chargement des statistiques commerciales…</p>
+            </div>
+          } @else if (statsError(); as sErr) {
+            <div class="state-card state-card--error state-card--compact" role="alert">
+              <p class="state-title">Erreur lors du chargement des statistiques</p>
+              <p class="state-desc">{{ sErr }}</p>
+              <button
+                type="button"
+                class="btn-secondary btn-sm"
+                (click)="fetchStatistics()"
+              >
+                Réessayer
+              </button>
+            </div>
+          } @else {
+            @if (summary(); as sum) {
+              <div class="kpi-grid" role="region" aria-label="Indicateurs commerciaux">
+                <article class="kpi-card">
+                  <span class="kpi-card__label">Nombre de commandes</span>
+                  <strong class="kpi-card__value">{{ sum.total_orders }}</strong>
+                  <span class="kpi-card__meta">
+                    {{ sum.distinct_products_count }} {{ sum.distinct_products_count > 1 ? 'produits distincts' : 'produit distinct' }}
+                  </span>
+                </article>
+
+                <article class="kpi-card kpi-card--accent-blue">
+                  <span class="kpi-card__label">Montant total des achats</span>
+                  <strong class="kpi-card__value kpi-card__value--blue">
+                    {{ formatFcfa(sum.total_amount_fcfa) }}
+                  </strong>
+                  <span class="kpi-card__meta">Montants nets appliqués</span>
+                </article>
+
+                <article class="kpi-card">
+                  <span class="kpi-card__label">Panier moyen</span>
+                  <strong class="kpi-card__value">
+                    {{ formatFcfa(sum.average_order_amount_fcfa) }}
+                  </strong>
+                  <span class="kpi-card__meta">Moyenne par commande</span>
+                </article>
+
+                <article class="kpi-card kpi-card--accent-orange">
+                  <span class="kpi-card__label">Total des réductions accordées</span>
+                  <strong class="kpi-card__value kpi-card__value--orange">
+                    {{ formatFcfa(sum.total_discount_fcfa) }}
+                  </strong>
+                  <span class="kpi-card__meta">Réductions déduites</span>
+                </article>
+
+                <article class="kpi-card kpi-card--wide">
+                  <span class="kpi-card__label">Dernière commande</span>
+                  <strong class="kpi-card__value kpi-card__value--sm">
+                    {{ sum.last_order_at ? formatDoualaDate(sum.last_order_at) : 'Aucune commande' }}
+                  </strong>
+                  <span class="kpi-card__meta">Horodatage Africa/Douala</span>
+                </article>
+              </div>
+
+              @if (sum.total_orders === 0) {
+                <div class="empty-stats-banner" role="status">
+                  <p class="empty-stats-banner__title">Aucune commande enregistrée sur cette période</p>
+                  <p class="empty-stats-banner__desc">
+                    Les indicateurs affichent zéro. Revenez consulter cette section pour suivre l’activité future du client.
+                  </p>
+                </div>
+              }
+            }
+
+            <hr class="sub-divider" />
+
+            <app-customer-top-products
+              [items]="topProducts()"
+              [loading]="loadingStats()"
+              [hiddenForPermission]="!canViewStats() || statsForbidden()"
+            />
+
+            <hr class="sub-divider" />
+
+            <app-customer-orders-history
+              [orders]="customerOrders()"
+              [totalCount]="ordersTotalCount()"
+              [page]="ordersPage()"
+              [pageSize]="ordersPageSize()"
+              [ordering]="ordersOrdering()"
+              [loading]="loadingOrders()"
+              [errorMsg]="ordersError()"
+              [hiddenForPermission]="!canViewStats() || statsForbidden()"
+              (pageChange)="onOrdersPageChange($event)"
+              (orderingChange)="onOrdersOrderingChange($event)"
+              (retry)="fetchCustomerOrders(ordersPage())"
+            />
+          }
+        </section>
 
         <section class="history-card" aria-labelledby="customer-history-title">
           <div class="history-head">
@@ -436,7 +625,8 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
     }
 
     .info-card,
-    .history-card {
+    .history-card,
+    .stats-section {
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
@@ -444,7 +634,7 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       box-shadow: 0 1px 3px rgba(10, 42, 102, 0.04);
       display: flex;
       flex-direction: column;
-      gap: 0.85rem;
+      gap: 0.9rem;
     }
 
     .info-card--span-2 {
@@ -464,6 +654,181 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       font-size: 1rem;
       font-weight: 700;
       color: var(--jd-navy, #0a2a66);
+    }
+
+    .section-divider {
+      border: none;
+      border-top: 1px solid #cbd5e1;
+      margin: 0.15rem 0;
+    }
+
+    .sub-divider {
+      border: none;
+      border-top: 1px solid #e2e8f0;
+      margin: 0.25rem 0;
+    }
+
+    .stats-section__head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .section-heading {
+      margin: 0;
+      font-size: 1.12rem;
+      font-weight: 700;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .section-subtitle {
+      margin: 0.2rem 0 0;
+      font-size: 0.84rem;
+      color: #64748b;
+    }
+
+    .period-filter-box {
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+    }
+
+    .period-label,
+    .date-label {
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .period-select,
+    .date-input {
+      padding: 0.48rem 0.72rem;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      color: #0f172a;
+      font-size: 0.86rem;
+      font-weight: 500;
+    }
+
+    .period-select:focus,
+    .date-input:focus {
+      outline: 2px solid rgba(29, 78, 216, 0.22);
+      border-color: #1d4ed8;
+      background: #ffffff;
+    }
+
+    .custom-dates-bar {
+      display: flex;
+      align-items: flex-end;
+      gap: 0.85rem;
+      flex-wrap: wrap;
+      padding: 0.8rem 0.95rem;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+    }
+
+    .date-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      min-width: 11rem;
+    }
+
+    .date-validation-error {
+      margin: 0;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #b91c1c;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0.9rem;
+    }
+
+    .kpi-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-top: 3px solid var(--jd-navy, #0a2a66);
+      border-radius: 10px;
+      padding: 0.95rem 1.05rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.32rem;
+    }
+
+    .kpi-card--accent-blue {
+      border-top-color: #1d4ed8;
+    }
+
+    .kpi-card--accent-orange {
+      border-top-color: var(--jd-orange, #f97316);
+    }
+
+    .kpi-card--wide {
+      grid-column: span 2;
+    }
+
+    .kpi-card__label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      color: #475569;
+    }
+
+    .kpi-card__value {
+      font-size: 1.3rem;
+      font-weight: 800;
+      color: var(--jd-navy, #0a2a66);
+      line-height: 1.25;
+      word-break: break-word;
+    }
+
+    .kpi-card__value--blue {
+      color: #1d4ed8;
+    }
+
+    .kpi-card__value--orange {
+      color: #ea580c;
+    }
+
+    .kpi-card__value--sm {
+      font-size: 1.05rem;
+    }
+
+    .kpi-card__meta {
+      font-size: 0.78rem;
+      color: #64748b;
+    }
+
+    .empty-stats-banner {
+      padding: 0.85rem 1rem;
+      border-radius: 10px;
+      background: #f8fafc;
+      border: 1px dashed #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+
+    .empty-stats-banner__title {
+      margin: 0;
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .empty-stats-banner__desc {
+      margin: 0;
+      font-size: 0.83rem;
+      color: #64748b;
     }
 
     .history-count {
@@ -515,13 +880,6 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       color: #334155;
       line-height: 1.55;
       white-space: pre-line;
-    }
-
-    .commercial-placeholder {
-      margin: 0;
-      font-size: 0.86rem;
-      color: #64748b;
-      line-height: 1.5;
     }
 
     .type-badge {
@@ -682,7 +1040,9 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       position: fixed;
       inset: 0;
       z-index: 9500;
-      background: rgba(15, 23, 42, 0.48);
+      background: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -722,12 +1082,24 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       flex-wrap: wrap;
     }
 
+    @media (max-width: 900px) {
+      .kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .kpi-card--wide {
+        grid-column: span 2;
+      }
+    }
+
     @media (max-width: 767px) {
-      .detail-grid {
+      .detail-grid,
+      .kpi-grid {
         grid-template-columns: 1fr;
       }
 
-      .info-card--span-2 {
+      .info-card--span-2,
+      .kpi-card--wide {
         grid-column: span 1;
       }
 
@@ -735,26 +1107,60 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
         grid-template-columns: 1fr;
         gap: 0.2rem;
       }
+
+      .period-filter-box,
+      .period-select,
+      .date-field,
+      .date-input {
+        width: 100%;
+      }
     }
   `],
 })
 export class CustomerDetailComponent implements OnInit {
   private readonly customersApi = inject(CustomersApiService);
+  private readonly statsApi = inject(CustomerStatisticsService);
   private readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
 
   protected readonly formatDate = formatDateTime;
+  protected readonly formatDoualaDate = formatDoualaDateTime;
+  protected readonly formatFcfa = formatFcfaAmount;
   protected readonly detailSummary = summarizeDetails;
+  protected readonly periodOptions = CUSTOMER_PERIOD_OPTIONS;
 
   protected readonly canManage = computed<boolean>(() =>
     this.auth.hasPermission('customers.manage'),
+  );
+
+  protected readonly canViewStats = computed<boolean>(() =>
+    this.statsApi.canViewCustomerStatistics(),
   );
 
   private readonly customerId = signal<number | null>(null);
   protected readonly customer = signal<CustomerItem | null>(null);
   protected readonly loadingCustomer = signal<boolean>(false);
   protected readonly customerError = signal<string | null>(null);
+
+  protected readonly selectedPeriod = signal<CustomerPeriodPreset>('ALL');
+  protected readonly customDateFrom = signal<string>('');
+  protected readonly customDateTo = signal<string>('');
+  protected readonly customDateError = signal<string | null>(null);
+
+  protected readonly summary = signal<CustomerStatisticsSummary | null>(null);
+  protected readonly topProducts = signal<CustomerTopProduct[]>([]);
+  protected readonly loadingStats = signal<boolean>(false);
+  protected readonly statsError = signal<string | null>(null);
+  protected readonly statsForbidden = signal<boolean>(false);
+
+  protected readonly customerOrders = signal<CustomerOrderHistoryItem[]>([]);
+  protected readonly ordersTotalCount = signal<number>(0);
+  protected readonly ordersPage = signal<number>(1);
+  protected readonly ordersPageSize = signal<number>(20);
+  protected readonly ordersOrdering = signal<CustomerOrderOrdering>('-created_at');
+  protected readonly loadingOrders = signal<boolean>(false);
+  protected readonly ordersError = signal<string | null>(null);
 
   protected readonly historyItems = signal<CustomerHistoryEntry[]>([]);
   protected readonly historyTotal = signal<number>(0);
@@ -778,6 +1184,9 @@ export class CustomerDetailComponent implements OnInit {
       if (!Number.isFinite(parsed) || parsed <= 0) {
         this.customerId.set(null);
         this.customer.set(null);
+        this.summary.set(null);
+        this.topProducts.set([]);
+        this.customerOrders.set([]);
         this.customerError.set('Identifiant de client invalide.');
         return;
       }
@@ -790,7 +1199,193 @@ export class CustomerDetailComponent implements OnInit {
     const id = this.customerId();
     if (id === null) return;
     this.fetchCustomer(id);
+    this.fetchStatistics();
+    this.fetchCustomerOrders(1);
     this.fetchHistory(1);
+  }
+
+  protected onPeriodChange(rawValue: string): void {
+    const nextPeriod = (rawValue as CustomerPeriodPreset) || 'ALL';
+    this.selectedPeriod.set(nextPeriod);
+    this.customDateError.set(null);
+    this.ordersPage.set(1);
+    this.fetchStatistics();
+    this.fetchCustomerOrders(1);
+  }
+
+  protected onCustomDateChange(boundary: 'from' | 'to', rawValue: string): void {
+    if (boundary === 'from') {
+      this.customDateFrom.set(rawValue);
+    } else {
+      this.customDateTo.set(rawValue);
+    }
+
+    const fromVal = this.customDateFrom().trim();
+    const toVal = this.customDateTo().trim();
+
+    if (fromVal && toVal && fromVal > toVal) {
+      this.customDateError.set('La date de début ne peut pas être postérieure à la date de fin.');
+      return;
+    }
+
+    this.customDateError.set(null);
+    this.ordersPage.set(1);
+    this.fetchStatistics();
+    this.fetchCustomerOrders(1);
+  }
+
+  protected onOrdersPageChange(nextPage: number): void {
+    this.fetchCustomerOrders(nextPage);
+  }
+
+  protected onOrdersOrderingChange(nextOrdering: CustomerOrderOrdering): void {
+    this.ordersOrdering.set(nextOrdering);
+    this.fetchCustomerOrders(1);
+  }
+
+  protected fetchStatistics(): void {
+    const id = this.customerId();
+    if (id === null) return;
+
+    this.statsForbidden.set(false);
+    this.statsError.set(null);
+
+    if (!this.canViewStats()) {
+      this.summary.set(null);
+      this.topProducts.set([]);
+      this.loadingStats.set(false);
+      return;
+    }
+
+    const bounds = resolvePeriodDates(
+      this.selectedPeriod(),
+      this.customDateFrom(),
+      this.customDateTo(),
+    );
+
+    if (bounds.dateFrom && bounds.dateTo && bounds.dateFrom > bounds.dateTo) {
+      this.customDateError.set('La date de début ne peut pas être postérieure à la date de fin.');
+      return;
+    }
+
+    this.loadingStats.set(true);
+
+    this.statsApi
+      .getStatistics(id, {
+        date_from: bounds.dateFrom,
+        date_to: bounds.dateTo,
+      })
+      .subscribe({
+        next: (res) => {
+          this.summary.set(res?.summary ?? null);
+          this.topProducts.set(res?.top_products ?? []);
+          this.loadingStats.set(false);
+        },
+        error: (err: unknown) => {
+          this.loadingStats.set(false);
+          const status =
+            (err as HttpErrorResponse)?.status ??
+            (err as ApiError)?.status;
+
+          if (status === 403) {
+            this.statsForbidden.set(true);
+            this.summary.set(null);
+            this.topProducts.set([]);
+            this.statsError.set(
+              (err as ApiError)?.message ||
+                'Accès refusé (403) : permissions insuffisantes pour consulter les statistiques.',
+            );
+            return;
+          }
+
+          const dateFromErr =
+            (err as ApiError)?.errors?.['date_from']?.[0] ??
+            (err as HttpErrorResponse)?.error?.errors?.['date_from']?.[0];
+
+          if (status === 400 && dateFromErr) {
+            this.customDateError.set(String(dateFromErr));
+            return;
+          }
+
+          this.statsError.set(
+            (err as ApiError)?.message ||
+              (err as HttpErrorResponse)?.message ||
+              'Impossible de charger les statistiques commerciales.',
+          );
+        },
+      });
+  }
+
+  protected fetchCustomerOrders(page: number): void {
+    const id = this.customerId();
+    if (id === null) return;
+
+    this.ordersError.set(null);
+
+    if (!this.canViewStats()) {
+      this.customerOrders.set([]);
+      this.ordersTotalCount.set(0);
+      this.loadingOrders.set(false);
+      return;
+    }
+
+    const bounds = resolvePeriodDates(
+      this.selectedPeriod(),
+      this.customDateFrom(),
+      this.customDateTo(),
+    );
+
+    if (bounds.dateFrom && bounds.dateTo && bounds.dateFrom > bounds.dateTo) {
+      return;
+    }
+
+    const targetPage = Math.max(1, page);
+    this.loadingOrders.set(true);
+
+    this.statsApi
+      .getOrders(id, {
+        date_from: bounds.dateFrom,
+        date_to: bounds.dateTo,
+        page: targetPage,
+        page_size: this.ordersPageSize(),
+        ordering: this.ordersOrdering(),
+      })
+      .subscribe({
+        next: (res) => {
+          this.customerOrders.set(res?.results ?? []);
+          this.ordersTotalCount.set(typeof res?.count === 'number' ? res.count : 0);
+          this.ordersPage.set(
+            typeof res?.page === 'number' && res.page > 0 ? res.page : targetPage,
+          );
+          if (typeof res?.page_size === 'number' && res.page_size > 0) {
+            this.ordersPageSize.set(res.page_size);
+          }
+          this.loadingOrders.set(false);
+        },
+        error: (err: unknown) => {
+          this.loadingOrders.set(false);
+          const status =
+            (err as HttpErrorResponse)?.status ??
+            (err as ApiError)?.status;
+
+          if (status === 403) {
+            this.statsForbidden.set(true);
+            this.customerOrders.set([]);
+            this.ordersTotalCount.set(0);
+            this.ordersError.set(
+              (err as ApiError)?.message ||
+                'Accès refusé (403) : permissions insuffisantes pour consulter les commandes.',
+            );
+            return;
+          }
+
+          this.ordersError.set(
+            (err as ApiError)?.message ||
+              (err as HttpErrorResponse)?.message ||
+              'Impossible de charger l’historique des commandes.',
+          );
+        },
+      });
   }
 
   private fetchCustomer(id: number): void {

@@ -203,11 +203,21 @@ import { CashReportSectionComponent } from './cash-report-section';
       }
 
       @if (activeFormDirection(); as formDir) {
-        <app-cash-movement-form
-          [direction]="formDir"
-          (created)="onMovementCreated($event)"
-          (close)="closeForm()"
-        />
+        <div
+          class="cash-form-backdrop"
+          role="dialog"
+          aria-modal="true"
+          [attr.aria-label]="formDir === 'IN' ? 'Nouvelle entrée en caisse' : 'Nouvelle sortie en caisse'"
+          (click)="closeForm()"
+        >
+          <div class="cash-form-modal" (click)="$event.stopPropagation()">
+            <app-cash-movement-form
+              [direction]="formDir"
+              (created)="onMovementCreated($event)"
+              (close)="closeForm()"
+            />
+          </div>
+        </div>
       }
 
       @if (movementToCancel(); as targetMv) {
@@ -849,7 +859,29 @@ import { CashReportSectionComponent } from './cash-report-section';
       .pagination-btns {
         justify-content: space-between;
       }
-    }
+    
+.cash-form-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
+.cash-form-modal {
+  width: min(100%, 40rem);
+  max-height: 92dvh;
+  overflow-y: auto;
+  background: #ffffff;
+  border-radius: 1rem;
+  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
+}
+}
   `],
 })
 export class CashOperationsComponent implements OnInit, OnDestroy {

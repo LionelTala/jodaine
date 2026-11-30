@@ -1,0 +1,551 @@
+﻿<div class="procurement-page">
+  <header class="page-header">
+    <div class="page-header__titles">
+      <h1 class="page-title">Approvisionnements</h1>
+      <p class="page-subtitle">Anticipez les besoins du dépôt et préparez vos commandes.</p>
+    </div>
+
+    <div class="header-actions">
+      <div class="horizon-selector" role="group" aria-label="Période de prévision">
+        <span class="horizon-selector__label">Horizon :</span>
+        <div class="horizon-selector__buttons">
+          @for (days of horizons; track days) {
+            <button
+              type="button"
+              class="horizon-btn"
+              [class.horizon-btn--active]="horizon() === days"
+              [attr.aria-pressed]="horizon() === days"
+              (click)="selectHorizon(days)"
+            >
+              {{ days }} jours
+            </button>
+          }
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="cart-trigger-btn"
+        [attr.aria-expanded]="cart.isDrawerOpen()"
+        (click)="cart.toggleDrawer()"
+      >
+        <span>Panier d'approvisionnement</span>
+        <span class="cart-badge">{{ cart.distinctCount() }}</span>
+      </button>
+    </div>
+  </header>
+
+  <section class="filters-card" aria-label="Recherche et filtres">
+    <div class="filters-grid">
+      <div class="filter-field filter-field--search">
+        <label class="filter-label" for="procurement-search">Recherche</label>
+        <input
+          id="procurement-search"
+          type="search"
+          class="filter-input"
+          placeholder="Nom du produit, référence ou marque…"
+          [ngModel]="search()"
+          (ngModelChange)="onSearchChange($event)"
+        />
+      </div>
+
+      <div class="filter-field">
+        <label class="filter-label" for="procurement-packaging">Conditionnement</label>
+        <select
+          id="procurement-packaging"
+          class="filter-select"
+          [ngModel]="packagingType()"
+          (ngModelChange)="onPackagingChange($event)"
+        >
+          <option value="">Tous les conditionnements</option>
+          <option value="CRATE">Casier (CRATE)</option>
+          <option value="CARTON">Carton (CARTON)</option>
+        </select>
+      </div>
+
+      <div class="filter-field">
+        <label class="filter-label" for="procurement-priority">Priorité</label>
+        <select
+          id="procurement-priority"
+          class="filter-select"
+          [ngModel]="priority()"
+          (ngModelChange)="onPriorityChange($event)"
+        >
+          <option value="">Toutes les priorités</option>
+          <option value="rupture">Rupture</option>
+          <option value="below_threshold">Sous seuil d'alerte</option>
+          <option value="near_threshold">Proche du seuil</option>
+          <option value="sufficient">Stock suffisant</option>
+          <option value="no_threshold">Sans seuil défini</option>
+        </select>
+      </div>
+
+      @if (hasActiveFilters()) {
+        <div class="filter-actions">
+          <button type="button" class="btn-secondary" (click)="resetFilters()">
+            Réinitialiser
+          </button>
+        </div>
+      }
+    </div>
+
+    <div class="filters-meta">
+      <span class="period-pill">
+        Période active : <strong>{{ horizon() }} jours</strong>
+      </span>
+      <span class="history-info">
+        Historique analysé : {{ historyDays() }} jours · {{ totalCount() }} produit(s)
+      </span>
+    </div>
+  </section>
+
+  @if (loading()) {
+    <div class="state-card" role="status">
+      <p class="state-card__title">Chargement des suggestions d'approvisionnement…</p>
+      <p class="state-card__text">Calcul des niveaux de stock et des prévisions sur {{ horizon() }} jours.</p>
+    </div>
+  } @else if (errorMessage(); as err) {
+    <div class="state-card state-card--error" role="alert">
+      <p class="state-card__title">Erreur de chargement</p>
+      <p class="state-card__text">{{ err }}</p>
+      <button type="button" class="btn-primary" (click)="reload()">Réessayer</button>
+    </div>
+  } @else if (items().length === 0) {
+    <div class="state-card">
+      <p class="state-card__title">Aucun produit trouvé</p>
+      <p class="state-card__text">
+        Aucun produit ne correspond aux filtres sélectionnés pour la période de {{ horizon() }} jours.
+      </p>
+      @if (hasActiveFilters()) {
+        <button type="button" class="btn-secondary" (click)="resetFilters()">
+          Effacer les filtres
+        </button>
+      }
+    </div>
+  } @else {
+    <!-- Vue Desktop : Tableau -->
+    <div class="table-card desktop-only">
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Priorité</th>
+              <th>Produit</th>
+              <th>Référence</th>
+              <th>Marque</th>
+              <th>Conditionnement</th>
+              <th>Stock actuel</th>
+              <th>Seuil d'alerte</th>
+              <th>Ratio</th>
+              <th>Conso. moy. / jour</th>
+              <th>Prévision besoin</th>
+              <th>Qté recommandée</th>
+              <th>Coût estimé</th>
+              <th>Quantité à commander</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of items(); track item.product.id) {
+              <tr>
+                <td>
+                  <span [class]="priorityBadgeClass(item.priority)">
+                    {{ item.priority_label }}
+                  </span>
+                </td>
+                <td class="cell-product">{{ item.product.name }}</td>
+                <td class="cell-mono">{{ item.product.reference }}</td>
+                <td>{{ item.product.brand?.name || '—' }}</td>
+                <td>
+                  {{ item.product.packaging_type_label }}
+                  <span class="cell-sub">({{ item.product.units_per_pack }} btl)</span>
+                </td>
+                <td class="cell-strong">{{ formatStock(item) }}</td>
+                <td>{{ formatThreshold(item) }}</td>
+                <td>{{ formatRatio(item.ratio) }}</td>
+                <td>
+                  <span [class.text-muted]="!item.history_sufficient">
+                    {{ formatDailyAvg(item) }}
+                  </span>
+                </td>
+                <td>
+                  <span [class.text-muted]="!item.history_sufficient">
+                    {{ formatForecastNeed(item) }}
+                  </span>
+                </td>
+                <td class="cell-strong">
+                  <span [class.text-muted]="!item.history_sufficient">
+                    {{ formatRecommendedPacks(item) }}
+                  </span>
+                </td>
+                <td>{{ formatCurrency(item.estimated_cost) }}</td>
+                <td>
+                  <div class="qty-control">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      class="qty-input"
+                      [attr.aria-label]="packFieldLabel(item) + ' — ' + item.product.name"
+                      [ngModel]="getDraftQuantity(item)"
+                      (ngModelChange)="onDraftQuantityChange(item, $event)"
+                    />
+                    <span class="qty-unit">
+                      {{ packUnitLabel(item.product.packaging_type, getDraftQuantity(item)) }}
+                    </span>
+                  </div>
+                  @if (quantityErrors()[item.product.id]; as qErr) {
+                    <p class="inline-error" role="alert">{{ qErr }}</p>
+                  }
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    class="btn-add-cart"
+                    (click)="addToCart(item)"
+                  >
+                    {{ cart.hasProduct(item.product.id) ? 'Mettre à jour' : 'Ajouter au panier' }}
+                  </button>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Vue Mobile / Tablette : Cartes -->
+    <div class="cards-list mobile-only">
+      @for (item of items(); track item.product.id) {
+        <article class="product-card">
+          <div class="product-card__top">
+            <div>
+              <span class="product-card__ref">{{ item.product.reference }}</span>
+              <h2 class="product-card__name">{{ item.product.name }}</h2>
+              <p class="product-card__brand">
+                {{ item.product.brand?.name || 'Sans marque' }} · {{ item.product.packaging_type_label }} ({{ item.product.units_per_pack }} btl)
+              </p>
+            </div>
+            <span [class]="priorityBadgeClass(item.priority)">
+              {{ item.priority_label }}
+            </span>
+          </div>
+
+          <dl class="product-card__metrics">
+            <div>
+              <dt>Stock actuel</dt>
+              <dd>{{ formatStock(item) }}</dd>
+            </div>
+            <div>
+              <dt>Seuil d'alerte</dt>
+              <dd>{{ formatThreshold(item) }}</dd>
+            </div>
+            <div>
+              <dt>Ratio</dt>
+              <dd>{{ formatRatio(item.ratio) }}</dd>
+            </div>
+            <div>
+              <dt>Conso. moyenne</dt>
+              <dd [class.text-muted]="!item.history_sufficient">{{ formatDailyAvg(item) }}</dd>
+            </div>
+            <div>
+              <dt>Besoin ({{ horizon() }} j)</dt>
+              <dd [class.text-muted]="!item.history_sufficient">{{ formatForecastNeed(item) }}</dd>
+            </div>
+            <div>
+              <dt>Recommandé</dt>
+              <dd [class.text-muted]="!item.history_sufficient">{{ formatRecommendedPacks(item) }}</dd>
+            </div>
+            <div>
+              <dt>Coût estimé</dt>
+              <dd>{{ formatCurrency(item.estimated_cost) }}</dd>
+            </div>
+          </dl>
+
+          <div class="product-card__order">
+            <label class="filter-label" [for]="'mobile-qty-' + item.product.id">
+              {{ packFieldLabel(item) }}
+            </label>
+            <div class="card-order-row">
+              <input
+                [id]="'mobile-qty-' + item.product.id"
+                type="number"
+                min="1"
+                step="1"
+                class="qty-input qty-input--card"
+                [ngModel]="getDraftQuantity(item)"
+                (ngModelChange)="onDraftQuantityChange(item, $event)"
+              />
+              <button
+                type="button"
+                class="btn-add-cart"
+                (click)="addToCart(item)"
+              >
+                {{ cart.hasProduct(item.product.id) ? 'Mettre à jour' : 'Ajouter au panier' }}
+              </button>
+            </div>
+            @if (quantityErrors()[item.product.id]; as qErr) {
+              <p class="inline-error" role="alert">{{ qErr }}</p>
+            }
+          </div>
+        </article>
+      }
+    </div>
+
+    @if (totalPages() > 1) {
+      <nav class="pagination-bar" aria-label="Pagination des suggestions">
+        <button
+          type="button"
+          class="btn-secondary"
+          [disabled]="page() <= 1"
+          (click)="goToPage(page() - 1)"
+        >
+          Précédent
+        </button>
+        <span class="pagination-bar__info">
+          Page {{ page() }} sur {{ totalPages() }}
+        </span>
+        <button
+          type="button"
+          class="btn-secondary"
+          [disabled]="page() >= totalPages()"
+          (click)="goToPage(page() + 1)"
+        >
+          Suivant
+        </button>
+      </nav>
+    }
+  }
+
+  <!-- Panneau / tiroir Panier d'approvisionnement -->
+  @if (cart.isDrawerOpen()) {
+    <div class="cart-backdrop" (click)="cart.closeDrawer()"></div>
+    <aside
+      class="cart-drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Panier d'approvisionnement"
+    >
+      <div class="cart-drawer__header">
+        <div>
+          <h2 class="cart-drawer__title">Panier d'approvisionnement</h2>
+          <p class="cart-drawer__sub">
+            {{ cart.distinctCount() }} produit(s) · {{ cart.totalPacks() }} conditionnement(s)
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn-close-drawer"
+          aria-label="Revenir à la liste des produits"
+          (click)="cart.closeDrawer()"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="cart-drawer__body">
+        @if (cart.lines().length === 0) {
+          <div class="cart-empty">
+            <p class="state-card__title">Votre panier est vide</p>
+            <p class="state-card__text">
+              Sélectionnez une quantité entière et cliquez sur « Ajouter au panier » dans la liste des produits.
+            </p>
+            <button type="button" class="btn-secondary" (click)="cart.closeDrawer()">
+              Revenir à la liste des produits
+            </button>
+          </div>
+        } @else {
+          <ul class="cart-lines">
+            @for (line of cart.lines(); track line.productId) {
+              <li class="cart-line">
+                <div class="cart-line__top">
+                  <div>
+                    <span class="product-card__ref">{{ line.reference }}</span>
+                    <h3 class="cart-line__name">{{ line.name }}</h3>
+                    <p class="cart-line__meta">
+                      {{ line.brand?.name || 'Sans marque' }} · {{ line.packagingTypeLabel }}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn-remove"
+                    (click)="removeCartLine(line.productId)"
+                  >
+                    Retirer
+                  </button>
+                </div>
+
+                <div class="cart-line__bottom">
+                  <div class="cart-line__qty">
+                    <label class="filter-label" [for]="'cart-qty-' + line.productId">
+                      Quantité ({{ packUnitLabel(line.packagingType, line.quantityPacks) }})
+                    </label>
+                    <input
+                      [id]="'cart-qty-' + line.productId"
+                      type="number"
+                      min="1"
+                      step="1"
+                      class="qty-input qty-input--sm"
+                      [ngModel]="line.quantityPacks"
+                      (ngModelChange)="onCartLineQuantityChange(line, $event)"
+                    />
+                    @if (cartLineErrors()[line.productId]; as cErr) {
+                      <p class="inline-error" role="alert">{{ cErr }}</p>
+                    }
+                  </div>
+
+                  <div class="cart-line__pricing">
+                    <span class="cart-line__unit">P.U. : {{ formatCurrency(line.unitPurchasePricePack) }}</span>
+                    <strong class="cart-line__total">{{ formatCurrency(lineTotalFcfa(line)) }}</strong>
+                  </div>
+                </div>
+              </li>
+            }
+          </ul>
+        }
+      </div>
+
+      <div class="cart-drawer__footer">
+        <div class="cart-summary-row">
+          <span>Montant total estimé</span>
+          <strong class="cart-total-amount">{{ formatCurrency(cart.totalAmountFcfa()) }}</strong>
+        </div>
+
+        @if (!canCreateOrder() && cart.lines().length > 0) {
+          <p class="permission-note">
+            Permission <code>procurement.create</code> requise pour générer le bon de commande PDF.
+          </p>
+        }
+
+        <div class="cart-footer-actions">
+          <button type="button" class="btn-secondary" (click)="cart.closeDrawer()">
+            Revenir à la liste des produits
+          </button>
+
+          @if (canCreateOrder() && cart.lines().length > 0) {
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="hasCartLineErrors()"
+              (click)="openOrderReview()"
+            >
+              Générer le bon de commande PDF
+            </button>
+          }
+        </div>
+      </div>
+    </aside>
+  }
+
+  <!-- Modale de récapitulatif avant génération PDF (F1-C) -->
+  @if (isReviewOpen()) {
+    <div class="review-backdrop" (click)="closeOrderReview()"></div>
+    <div
+      class="review-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="review-modal-title"
+    >
+      <div class="review-modal__header">
+        <div>
+          <h2 id="review-modal-title" class="review-modal__title">
+            Récapitulatif du bon d'approvisionnement
+          </h2>
+          <p class="review-modal__sub">
+            Vérifiez les quantités en conditionnements complets avant la génération du document PDF.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn-close-review"
+          [disabled]="generatingPdf()"
+          aria-label="Fermer le récapitulatif"
+          (click)="closeOrderReview()"
+        >
+          ✕
+        </button>
+      </div>
+
+      <div class="review-modal__body">
+        <div class="review-kpis">
+          <div class="review-kpi">
+            <span class="review-kpi__label">Produits</span>
+            <strong class="review-kpi__value">{{ cart.distinctCount() }}</strong>
+          </div>
+          <div class="review-kpi">
+            <span class="review-kpi__label">Total conditionnements</span>
+            <strong class="review-kpi__value">{{ cart.totalPacks() }}</strong>
+          </div>
+          <div class="review-kpi">
+            <span class="review-kpi__label">Total général estimé</span>
+            <strong class="review-kpi__value">{{ formatCurrency(cart.totalAmountFcfa()) }}</strong>
+          </div>
+        </div>
+
+        <div class="table-responsive review-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Référence</th>
+                <th>Produit</th>
+                <th>Marque</th>
+                <th>Conditionnement</th>
+                <th>Quantité</th>
+                <th>P.U. achat</th>
+                <th>Total ligne</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (line of cart.lines(); track line.productId) {
+                <tr>
+                  <td class="cell-mono">{{ line.reference }}</td>
+                  <td class="cell-product">{{ line.name }}</td>
+                  <td>{{ line.brand?.name || '—' }}</td>
+                  <td>{{ line.packagingTypeLabel }}</td>
+                  <td class="cell-strong">
+                    {{ line.quantityPacks }} {{ packUnitLabel(line.packagingType, line.quantityPacks) }}
+                  </td>
+                  <td>{{ formatCurrency(line.unitPurchasePricePack) }}</td>
+                  <td class="cell-strong">{{ formatCurrency(lineTotalFcfa(line)) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <p class="review-notice">
+          La génération du PDF n'altère pas le stock du dépôt et n'enregistre aucun fournisseur.
+        </p>
+
+        @if (pdfErrorMessage(); as pdfErr) {
+          <div class="review-error" role="alert">
+            {{ pdfErr }}
+          </div>
+        }
+      </div>
+
+      <div class="review-modal__footer">
+        <button
+          type="button"
+          class="btn-secondary"
+          [disabled]="generatingPdf()"
+          (click)="closeOrderReview()"
+        >
+          Modifier le panier
+        </button>
+        <button
+          type="button"
+          class="btn-primary"
+          [disabled]="generatingPdf() || cart.lines().length === 0"
+          (click)="confirmAndGeneratePdf()"
+        >
+          @if (generatingPdf()) {
+            Génération du PDF en cours…
+          } @else {
+            Confirmer et télécharger le PDF
+          }
+        </button>
+      </div>
+    </div>
+  }
+</div>

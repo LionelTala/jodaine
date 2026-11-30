@@ -1,3 +1,4 @@
+﻿import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
@@ -6,6 +7,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../core/auth/auth.service';
 import { ToastService } from '../../core/toast/toast';
 import { LoginComponent } from './login';
+
+@Component({ selector: 'app-home-stub', template: '' })
+class HomeStubComponent {}
 
 describe('LoginComponent - soumission DOM reelle', () => {
   const loginMock = vi.fn();
@@ -31,9 +35,12 @@ describe('LoginComponent - soumission DOM reelle', () => {
     );
 
     await TestBed.configureTestingModule({
-      imports: [LoginComponent],
+      imports: [LoginComponent, HomeStubComponent],
       providers: [
-        provideRouter([]),
+        provideRouter([
+          { path: 'accueil', component: HomeStubComponent },
+          { path: '**', redirectTo: 'accueil' },
+        ]),
         { provide: AuthService, useValue: { login: loginMock } },
         {
           provide: ToastService,

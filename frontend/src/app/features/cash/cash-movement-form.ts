@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { Component, HostListener, computed, effect, inject, input, output, signal } from '@angular/core';
 
 import {
   CASH_EXPENSE_CATEGORY_OPTIONS,
@@ -40,196 +40,229 @@ function normalizeDecimalAmountInput(raw: string): string | null {
 @Component({
   selector: 'app-cash-movement-form',
   template: `
-    <section class="jd-form-panel" aria-labelledby="cash-form-title">
-      <div class="jd-form-panel__header">
-        <div>
-          <span class="jd-form-panel__eyebrow">
-            {{ isExpense() ? 'Sortie de caisse · POST cash/movements/out/' : 'Entrée manuelle · POST cash/movements/in/' }}
-          </span>
-          <h2 id="cash-form-title" class="jd-form-panel__title">
-            {{ isExpense() ? 'Nouvelle dépense' : 'Nouvelle entrée' }}
-          </h2>
-          <p class="jd-form-panel__subtitle">
-            @if (isExpense()) {
-              Valide directement une dépense et met à jour le grand livre de caisse.
-            } @else {
-              Enregistre une entrée manuelle. Les encaissements de commandes sont créés automatiquement.
-            }
-          </p>
-        </div>
-        <button
-          type="button"
-          class="jd-btn-close"
-          (click)="close.emit()"
-          [disabled]="submitting()"
-          aria-label="Fermer le formulaire"
-        >
-          ✕
-        </button>
-      </div>
-
-      @if (globalError(); as gErr) {
-        <div class="jd-alert-error" role="alert">{{ gErr }}</div>
-      }
-
-      <form class="jd-form-grid" (ngSubmit)="onSubmit()" novalidate>
-        <div class="jd-field">
-          <label class="jd-label" for="cm-amount">Montant (FCFA) <span class="req">*</span></label>
-          <input
-            id="cm-amount"
-            type="text"
-            inputmode="decimal"
-            class="jd-control"
-            [class.jd-control--invalid]="!!amountError()"
-            placeholder="Ex. 25000"
-            [value]="amount()"
-            (input)="onAmountInput($event)"
-            [disabled]="submitting()"
-          />
-          @if (amountError(); as err) {
-            <span class="jd-field-error">{{ err }}</span>
-          }
-        </div>
-
-        <div class="jd-field">
-          <label class="jd-label" for="cm-method">Moyen de paiement <span class="req">*</span></label>
-          <select
-            id="cm-method"
-            class="jd-control"
-            [class.jd-control--invalid]="!!methodError()"
-            [value]="paymentMethod()"
-            (change)="onMethodChange($event)"
-            [disabled]="submitting()"
-          >
-            @for (m of paymentMethods; track m.value) {
-              <option [value]="m.value">{{ m.label }}</option>
-            }
-          </select>
-          @if (methodError(); as err) {
-            <span class="jd-field-error">{{ err }}</span>
-          }
-        </div>
-
-        @if (isExpense()) {
-          <div class="jd-field">
-            <label class="jd-label" for="cm-category">Catégorie <span class="req">*</span></label>
-            <select
-              id="cm-category"
-              class="jd-control"
-              [class.jd-control--invalid]="!!categoryError()"
-              [value]="expenseCategory()"
-              (change)="onCategoryChange($event)"
-              [disabled]="submitting()"
-            >
-              @for (c of expenseCategories; track c.value) {
-                <option [value]="c.value">{{ c.label }}</option>
+    <div
+      class="cash-form-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cash-form-title"
+      (click)="onBackdropClick()"
+    >
+      <section class="jd-form-panel" (click)="$event.stopPropagation()">
+        <div class="jd-form-panel__header">
+          <div>
+            <span class="jd-form-panel__eyebrow">
+              {{
+                isExpense()
+                  ? 'Sortie de caisse · POST cash/movements/out/'
+                  : 'Entrée manuelle · POST cash/movements/in/'
+              }}
+            </span>
+            <h2 id="cash-form-title" class="jd-form-panel__title">
+              {{ isExpense() ? 'Nouvelle dépense' : 'Nouvelle entrée' }}
+            </h2>
+            <p class="jd-form-panel__subtitle">
+              @if (isExpense()) {
+                Valide directement une dépense et met à jour le grand livre de caisse.
+              } @else {
+                Enregistre une entrée manuelle. Les encaissements de commandes sont créés automatiquement.
               }
-            </select>
-            @if (categoryError(); as err) {
+            </p>
+          </div>
+          <button
+            type="button"
+            class="jd-btn-close"
+            (click)="close.emit()"
+            [disabled]="submitting()"
+            aria-label="Fermer le formulaire"
+          >
+            ✕
+          </button>
+        </div>
+
+        @if (globalError(); as gErr) {
+          <div class="jd-alert-error" role="alert">{{ gErr }}</div>
+        }
+
+        <form class="jd-form-grid" (ngSubmit)="onSubmit()" novalidate>
+          <div class="jd-field">
+            <label class="jd-label" for="cm-amount">
+              Montant (FCFA) <span class="req">*</span>
+            </label>
+            <input
+              id="cm-amount"
+              type="text"
+              inputmode="decimal"
+              class="jd-control"
+              [class.jd-control--invalid]="!!amountError()"
+              placeholder="Ex. 25000"
+              [value]="amount()"
+              (input)="onAmountInput($event)"
+              [disabled]="submitting()"
+            />
+            @if (amountError(); as err) {
               <span class="jd-field-error">{{ err }}</span>
             }
           </div>
-        }
 
-        <div class="jd-field">
-          <label class="jd-label" for="cm-date">Date</label>
-          <input
-            id="cm-date"
-            type="date"
-            class="jd-control"
-            [value]="date()"
-            (change)="onDateChange($event)"
-            [disabled]="submitting()"
-          />
-        </div>
-
-        <div class="jd-field jd-field--span2">
-          <label class="jd-label" for="cm-description">
-            {{ isExpense() ? 'Description' : 'Motif' }}
-            @if (isExpense()) {
-              <span class="req">*</span>
-            } @else {
-              <span class="opt">(facultatif)</span>
-            }
-          </label>
-          <input
-            id="cm-description"
-            type="text"
-            class="jd-control"
-            [class.jd-control--invalid]="!!descriptionError()"
-            [placeholder]="
-              isExpense()
-                ? 'Précisez la nature de la dépense...'
-                : 'Précisez le motif de l’entrée...'
-            "
-            [value]="description()"
-            (input)="onDescriptionInput($event)"
-            [disabled]="submitting()"
-          />
-          @if (descriptionError(); as err) {
-            <span class="jd-field-error">{{ err }}</span>
-          }
-        </div>
-
-        <div class="jd-field jd-field--span2">
-          <label class="jd-label" for="cm-attachment">
-            Justificatif <span class="opt">(facultatif · PDF, JPG, JPEG, PNG · max 5 Mo)</span>
-          </label>
-          <div class="jd-upload-row">
-            <input
-              id="cm-attachment"
-              type="file"
-              accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              class="jd-file"
-              (change)="onFileSelected($event)"
+          <div class="jd-field">
+            <label class="jd-label" for="cm-method">
+              Moyen de paiement <span class="req">*</span>
+            </label>
+            <select
+              id="cm-method"
+              class="jd-control"
+              [class.jd-control--invalid]="!!methodError()"
+              [value]="paymentMethod()"
+              (change)="onMethodChange($event)"
               [disabled]="submitting()"
-            />
-            @if (attachment(); as file) {
-              <span class="jd-file-badge">
-                {{ file.name }} · {{ formatFileSize(file.size) }}
-                <button
-                  type="button"
-                  class="jd-file-remove"
-                  (click)="clearAttachment()"
-                  [disabled]="submitting()"
-                >
-                  Retirer
-                </button>
-              </span>
+            >
+              @for (m of paymentMethods; track m.value) {
+                <option [value]="m.value">{{ m.label }}</option>
+              }
+            </select>
+            @if (methodError(); as err) {
+              <span class="jd-field-error">{{ err }}</span>
             }
           </div>
-          @if (attachmentError(); as err) {
-            <span class="jd-field-error">{{ err }}</span>
-          }
-        </div>
 
-        <div class="jd-form-footer jd-field--span2">
-          <button
-            type="button"
-            class="jd-btn-outline"
-            (click)="close.emit()"
-            [disabled]="submitting()"
-          >
-            Annuler
-          </button>
-          <button
-            type="button"
-            class="jd-btn-orange"
-            (click)="triggerSubmit()"
-            [disabled]="submitting()"
-          >
-            @if (submitting()) {
-              Enregistrement en cours…
-            } @else {
-              Enregistrer
+          @if (isExpense()) {
+            <div class="jd-field">
+              <label class="jd-label" for="cm-category">
+                Catégorie <span class="req">*</span>
+              </label>
+              <select
+                id="cm-category"
+                class="jd-control"
+                [class.jd-control--invalid]="!!categoryError()"
+                [value]="expenseCategory()"
+                (change)="onCategoryChange($event)"
+                [disabled]="submitting()"
+              >
+                @for (c of expenseCategories; track c.value) {
+                  <option [value]="c.value">{{ c.label }}</option>
+                }
+              </select>
+              @if (categoryError(); as err) {
+                <span class="jd-field-error">{{ err }}</span>
+              }
+            </div>
+          }
+
+          <div class="jd-field">
+            <label class="jd-label" for="cm-date">Date</label>
+            <input
+              id="cm-date"
+              type="date"
+              class="jd-control"
+              [value]="date()"
+              (change)="onDateChange($event)"
+              [disabled]="submitting()"
+            />
+          </div>
+
+          <div class="jd-field jd-field--span2">
+            <label class="jd-label" for="cm-description">
+              {{ isExpense() ? 'Description' : 'Motif' }}
+              @if (isExpense()) {
+                <span class="req">*</span>
+              } @else {
+                <span class="opt">(facultatif)</span>
+              }
+            </label>
+            <input
+              id="cm-description"
+              type="text"
+              class="jd-control"
+              [class.jd-control--invalid]="!!descriptionError()"
+              [placeholder]="
+                isExpense()
+                  ? 'Précisez la nature de la dépense...'
+                  : 'Précisez le motif de l’entrée...'
+              "
+              [value]="description()"
+              (input)="onDescriptionInput($event)"
+              [disabled]="submitting()"
+            />
+            @if (descriptionError(); as err) {
+              <span class="jd-field-error">{{ err }}</span>
             }
-          </button>
-        </div>
-      </form>
-    </section>
+          </div>
+
+          <div class="jd-field jd-field--span2">
+            <label class="jd-label" for="cm-attachment">
+              Justificatif <span class="opt">(facultatif · PDF, JPG, JPEG, PNG · max 5 Mo)</span>
+            </label>
+            <div class="jd-upload-row">
+              <input
+                id="cm-attachment"
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                class="jd-file"
+                (change)="onFileSelected($event)"
+                [disabled]="submitting()"
+              />
+              @if (attachment(); as file) {
+                <span class="jd-file-badge">
+                  {{ file.name }} · {{ formatFileSize(file.size) }}
+                  <button
+                    type="button"
+                    class="jd-file-remove"
+                    (click)="clearAttachment()"
+                    [disabled]="submitting()"
+                  >
+                    Retirer
+                  </button>
+                </span>
+              }
+            </div>
+            @if (attachmentError(); as err) {
+              <span class="jd-field-error">{{ err }}</span>
+            }
+          </div>
+
+          <div class="jd-form-footer jd-field--span2">
+            <button
+              type="button"
+              class="jd-btn-outline"
+              (click)="close.emit()"
+              [disabled]="submitting()"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              class="jd-btn-orange"
+              [disabled]="submitting()"
+            >
+              @if (submitting()) {
+                Enregistrement en cours…
+              } @else {
+                Enregistrer
+              }
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   `,
   styles: [`
+    .cash-form-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(15, 23, 42, 0.65);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+
     .jd-form-panel {
+      width: min(100%, 40rem);
+      max-height: 92dvh;
+      overflow-y: auto;
       background: #ffffff;
       border: 1px solid #d8e1ee;
       border-top: 3px solid #ea580c;
@@ -238,7 +271,7 @@ function normalizeDecimalAmountInput(raw: string): string | null {
       display: flex;
       flex-direction: column;
       gap: 1.1rem;
-      box-shadow: 0 4px 16px rgba(10, 42, 102, 0.06);
+      box-shadow: 0 24px 48px rgba(10, 42, 102, 0.22);
     }
 
     .jd-form-panel__header {
@@ -485,6 +518,19 @@ export class CashMovementFormComponent {
     });
   }
 
+  @HostListener('document:keydown.escape')
+  protected onEscapeKey(): void {
+    if (!this.submitting()) {
+      this.close.emit();
+    }
+  }
+
+  protected onBackdropClick(): void {
+    if (!this.submitting()) {
+      this.close.emit();
+    }
+  }
+
   private resetFormState(): void {
     this.amount.set('');
     this.paymentMethod.set('CASH');
@@ -575,10 +621,6 @@ export class CashMovementFormComponent {
     const kb = bytes / 1024;
     if (kb < 1024) return `${kb.toFixed(1)} Ko`;
     return `${(kb / 1024).toFixed(2)} Mo`;
-  }
-
-  protected triggerSubmit(): void {
-    this.onSubmit();
   }
 
   protected onSubmit(): void {
