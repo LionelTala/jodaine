@@ -1,12 +1,25 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
+import { startWith } from 'rxjs';
 
+import { AuthService } from '../../core/auth/auth.service';
 import {
   ApiError,
   OrderItem,
   OrderPdfDocType,
   OrdersApiService,
 } from '../../core/orders/orders.api';
+import { ToastService } from '../../core/toast/toast';
+import { ModalComponent } from '../../shared/modal';
 import { PageHeaderComponent } from '../../shared/page-header';
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -35,7 +48,8 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
 
 @Component({
   selector: 'app-order-detail',
-  imports: [RouterLink, PageHeaderComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [RouterLink, PageHeaderComponent, ModalComponent, ReactiveFormsModule],
   template: `
     <section class="order-detail-page">
       <app-page-header
@@ -76,38 +90,36 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       } @else if (order(); as ord) {
         <div class="top-status-bar">
           <div class="badges-group">
-            <span class="badge badge--validated">VALIDÉ</span>
-            <span class="badge badge--paid">PAYÉ</span>
+            @if (ord.status === 'CANCELLED') {
+              <span class="badge badge--cancelled">ANNULÉE</span>
+              <span class="badge badge--refunded">REMBOURSÉ</span>
+            } @else {
+              <span class="badge badge--validated">VALIDÉ</span>
+              <span class="badge badge--paid">PAYÉ</span>
+            }
           </div>
 
           <div class="pdf-actions" aria-label="Documents PDF de la commande">
-            <a
-              [href]="pdfUrl(ord.id, 'order')"
-              target="_blank"
-              rel="noopener noreferrer"
-              download
-              class="btn-pdf"
-            >
-              Bon de commande PDF
-            </a>
             <a
               [href]="pdfUrl(ord.id, 'invoice')"
               target="_blank"
               rel="noopener noreferrer"
               download
-              class="btn-pdf"
+              class="btn-pdf btn-pdf--accent"
             >
               Facture PDF
             </a>
-            <a
-              [href]="pdfUrl(ord.id, 'receipt')"
-              target="_blank"
-              rel="noopener noreferrer"
-              download
-              class="btn-pdf btn-pdf--accent"
-            >
-              Reçu PDF
-            </a>
+
+            <!-- BOUTON ANNULER -->
+            @if (ord.status === 'VALIDATED' && canCancel()) {
+              <button
+                type="button"
+                class="btn-danger"
+                (click)="openCancelModal()"
+              >
+                Annuler la commande
+              </button>
+            }
           </div>
         </div>
 
@@ -137,11 +149,23 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               </div>
               <div class="meta-row">
                 <dt>État commande</dt>
-                <dd><span class="badge badge--validated">VALIDÉ</span></dd>
+                <dd>
+                  @if (ord.status === 'CANCELLED') {
+                    <span class="badge badge--cancelled">ANNULÉE</span>
+                  } @else {
+                    <span class="badge badge--validated">VALIDÉ</span>
+                  }
+                </dd>
               </div>
               <div class="meta-row">
                 <dt>État paiement</dt>
-                <dd><span class="badge badge--paid">PAYÉ</span></dd>
+                <dd>
+                  @if (ord.payment_status === 'REFUNDED') {
+                    <span class="badge badge--refunded">REMBOURSÉ</span>
+                  } @else {
+                    <span class="badge badge--paid">PAYÉ</span>
+                  }
+                </dd>
               </div>
               <div class="meta-row">
                 <dt>Paiement enregistré le</dt>
@@ -242,6 +266,52 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
           }
         </section>
       }
+
+      <app-modal
+        [open]="cancelModalOpen()"
+        title="Annuler la commande"
+        (closed)="closeCancelModal()"
+      >
+        <form [formGroup]="cancelForm" (ngSubmit)="submitCancel()" novalidate>
+          <div class="form-field">
+            <label for="cancel-reason" class="field-label">Motif de l'annulation (obligatoire)</label>
+            <textarea
+              id="cancel-reason"
+              class="field-input"
+              formControlName="reason"
+              rows="4"
+              maxlength="255"
+              placeholder="Expliquez pourquoi vous annulez cette commande..."
+            ></textarea>
+            @if (reasonError()) {
+              <p class="field-error" role="alert">{{ reasonError() }}</p>
+            }
+          </div>
+
+          <div footer class="modal-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="submitting()"
+              (click)="closeCancelModal()"
+            >
+              Annuler
+            </button>
+            <!-- CORRECTION DU TEXTE BRUT ICI -->
+            <button
+              type="submit"
+              class="btn-danger"
+              [disabled]="submitting()"
+            >
+              @if (submitting()) {
+                Annulation…
+              } @else {
+                Confirmer l'annulation
+              }
+            </button>
+          </div>
+        </form>
+      </app-modal>
     </section>
   `,
   styles: [`
@@ -314,6 +384,18 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       border: 1px solid #86efac;
     }
 
+    .badge--cancelled {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+
+    .badge--refunded {
+      background: #fffbeb;
+      color: #92400e;
+      border: 1px solid #fde68a;
+    }
+
     .btn-pdf {
       display: inline-flex;
       align-items: center;
@@ -339,6 +421,73 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
 
     .btn-pdf--accent:hover {
       filter: brightness(0.95);
+    }
+
+    .btn-danger {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.45rem 0.8rem;
+      border-radius: 8px;
+      border: 1px solid #fecaca;
+      background: #fef2f2;
+      color: #b91c1c;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: #fee2e2;
+    }
+
+    .btn-danger:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .field-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .field-input {
+      width: 100%;
+      box-sizing: border-box;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 0.55rem 0.75rem;
+      font-family: inherit;
+      font-size: 0.9rem;
+      resize: vertical;
+    }
+
+    .field-input:focus {
+      outline: none;
+      border-color: var(--jd-navy, #0a2a66);
+      box-shadow: 0 0 0 3px rgba(10, 42, 102, 0.14);
+    }
+
+    .field-error {
+      margin: 0;
+      font-size: 0.8rem;
+      color: #b91c1c;
+    }
+
+    .modal-actions {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.65rem;
+      flex-wrap: wrap;
+      margin-top: 1rem;
     }
 
     .summary-grid {
@@ -573,7 +722,10 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
 })
 export class OrderDetailComponent implements OnInit {
   private readonly ordersApi = inject(OrdersApiService);
+  private readonly auth = inject(AuthService);
+  private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
+  private readonly fb = inject(NonNullableFormBuilder);
 
   protected readonly formatDate = formatDateTime;
   protected readonly formatAmount = formatDecimalAmount;
@@ -582,6 +734,38 @@ export class OrderDetailComponent implements OnInit {
   protected readonly order = signal<OrderItem | null>(null);
   protected readonly loading = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
+
+  protected readonly canCancel = computed(() => this.auth.hasPermission('orders.cancel'));
+
+  protected readonly cancelModalOpen = signal<boolean>(false);
+  protected readonly submitting = signal<boolean>(false);
+  private readonly serverReasonError = signal<string | null>(null);
+
+  protected readonly cancelForm = this.fb.group({
+    reason: ['', [Validators.required, Validators.maxLength(255)]],
+  });
+
+  private readonly formStatus = toSignal(
+    this.cancelForm.statusChanges.pipe(startWith(this.cancelForm.status)),
+    { initialValue: this.cancelForm.status },
+  );
+
+  private readonly formTouched = signal<boolean>(false);
+
+  protected readonly reasonError = computed<string | null>(() => {
+    this.formStatus();
+    this.formTouched();
+    const srv = this.serverReasonError();
+    if (srv) return srv;
+    const ctrl = this.cancelForm.controls.reason;
+    if (ctrl.touched && ctrl.hasError('required')) {
+      return 'Le motif d\'annulation est obligatoire.';
+    }
+    if (ctrl.touched && ctrl.hasError('maxlength')) {
+      return 'Le motif ne peut pas dépasser 255 caractères.';
+    }
+    return null;
+  });
 
   ngOnInit(): void {
     this.route.paramMap.subscribe((params) => {
@@ -596,6 +780,8 @@ export class OrderDetailComponent implements OnInit {
       this.orderId.set(parsed);
       this.fetchOrder(parsed);
     });
+
+    this.cancelForm.statusChanges.subscribe(() => this.formTouched.set(this.cancelForm.controls.reason.touched));
   }
 
   protected reload(): void {
@@ -607,6 +793,57 @@ export class OrderDetailComponent implements OnInit {
 
   protected pdfUrl(id: number, docType: OrderPdfDocType): string {
     return this.ordersApi.getPdfUrl(id, docType);
+  }
+
+  protected openCancelModal(): void {
+    if (!this.canCancel()) return;
+    this.cancelForm.reset({ reason: '' });
+    this.serverReasonError.set(null);
+    this.formTouched.set(false);
+    this.submitting.set(false);
+    this.cancelModalOpen.set(true);
+  }
+
+  protected closeCancelModal(): void {
+    if (this.submitting()) return;
+    this.cancelModalOpen.set(false);
+  }
+
+  protected submitCancel(): void {
+    if (this.submitting()) return;
+
+    this.serverReasonError.set(null);
+
+    if (this.cancelForm.invalid) {
+      this.cancelForm.markAllAsTouched();
+      this.formTouched.set(true);
+      return;
+    }
+
+    const id = this.orderId();
+    if (id === null) return;
+
+    this.submitting.set(true);
+    const reason = this.cancelForm.controls.reason.value.trim();
+
+    this.ordersApi.cancel(id, { reason }).subscribe({
+      next: (updatedOrder) => {
+        this.order.set(updatedOrder);
+        this.submitting.set(false);
+        this.cancelModalOpen.set(false);
+        this.toast.success('La commande a été annulée avec succès.');
+      },
+      error: (err: ApiError) => {
+        this.submitting.set(false);
+        if (err.errors?.['reason']) {
+          this.serverReasonError.set(err.errors['reason'][0]);
+        } else if (err.errors?.['detail']) {
+          this.serverReasonError.set(err.errors['detail'][0]);
+        } else {
+          this.serverReasonError.set(err.message || 'Une erreur est survenue lors de l\'annulation.');
+        }
+      },
+    });
   }
 
   private fetchOrder(id: number): void {

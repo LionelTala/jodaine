@@ -2,7 +2,7 @@ import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { authGuard, guestGuard, roleGuard } from '../../core/auth/auth.guards';
 import { authInterceptor } from '../../core/auth/auth.interceptor';
@@ -90,18 +90,9 @@ describe('Écrans d authentification (Mission 02)', () => {
   });
 
   it('écran de connexion : validations, absence de liens inscription/oubli, succès et pas de doubleenvoi', async () => {
-    let settled = false;
-    const navPromise = router.navigateByUrl('/login').then(() => {
-      settled = true;
-    });
-
-    await vi.waitFor(() => {
-      flushPendingMe(http);
-      if (!settled) {
-        throw new Error('Navigation vers /login toujours en cours');
-      }
-    });
-    await navPromise;
+    // Lot 2 : les guards n'émettent plus de GET /auth/me/ — on fixe l'état avant la navigation.
+    auth.resetLocalState();
+    await router.navigateByUrl('/login');
 
     const fixture = TestBed.createComponent(LoginComponent);
     fixture.detectChanges();
@@ -142,18 +133,9 @@ describe('Écrans d authentification (Mission 02)', () => {
   });
 
   it('garde authGuard et redirection vers login avec returnUrl', async () => {
-    let settled = false;
-    const navPromise = router.navigateByUrl('/utilisateurs').then(() => {
-      settled = true;
-    });
-
-    await vi.waitFor(() => {
-      flushPendingMe(http);
-      if (!settled) {
-        throw new Error('Navigation vers /utilisateurs toujours en cours');
-      }
-    });
-    await navPromise;
+    // Lot 2 : simuler un utilisateur non authentifié avant la navigation.
+    auth.resetLocalState();
+    await router.navigateByUrl('/utilisateurs');
 
     expect(router.url).toContain('/login');
   });

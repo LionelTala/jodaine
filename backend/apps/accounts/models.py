@@ -145,6 +145,7 @@ class AuditLog(models.Model):
         CUSTOMER_DEACTIVATED = "customer_deactivated", _("Désactivation de client")
         # Actions commandes (Mission 08 B1)
         ORDER_CREATED = "order_created", _("Création de commande")
+        ORDER_CANCELLED = "order_cancelled", _("Annulation de commande")
         # Actions caisse (Mission 09 B1)
         CASH_ENTRY_CREATED = "cash_entry_created", _("Création d''entrée de caisse")
         CASH_EXPENSE_CREATED = "cash_expense_created", _("Création de dépense")

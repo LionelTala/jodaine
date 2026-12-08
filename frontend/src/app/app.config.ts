@@ -20,9 +20,11 @@ export const appConfig: ApplicationConfig = {
     provideRouter(routes),
     provideHttpClient(withInterceptors([authInterceptor, httpErrorInterceptor])),
     { provide: API_BASE_URL, useValue: environment.apiUrl },
+    // NE BLOQUE PAS le bootstrap : lance auth/me/ en arrière-plan.
     provideAppInitializer(() => {
       const auth = inject(AuthService);
-      return auth.withInitFallback();
+      auth.bootstrapAuth();
+      // Retour void : le boot n'attend PAS la réponse.
     }),
   ],
 };

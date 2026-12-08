@@ -14,4 +14,5 @@ urlpatterns = [
         "<int:order_id>/pdf/<str:doc_type>/",
         views.order_pdf_view, name="orders-pdf",
     ),
+    path("<int:order_id>/cancel/", views.order_cancel_view, name="orders-cancel"),
 ]

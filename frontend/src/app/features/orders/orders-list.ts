@@ -212,10 +212,20 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                     {{ formatAmount(order.total_paid) }} FCFA
                   </td>
                   <td>
-                    <span class="badge badge--paid">Payée</span>
+                    <!-- Statut du paiement -->
+                    @if (order.payment_status === 'REFUNDED') {
+                      <span class="badge badge--refunded">Remboursé</span>
+                    } @else {
+                      <span class="badge badge--paid">Payée</span>
+                    }
                   </td>
                   <td>
-                    <span class="badge badge--validated">Validée</span>
+                    <!-- Statut de la commande -->
+                    @if (order.status === 'CANCELLED') {
+                      <span class="badge badge--cancelled">Annulée</span>
+                    } @else {
+                      <span class="badge badge--validated">Validée</span>
+                    }
                   </td>
                   <td class="col-actions">
                     <a [routerLink]="['/commandes', order.id]" class="action-btn">
@@ -239,8 +249,17 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                   <div class="order-card__date">{{ formatDate(order.created_at) }}</div>
                 </div>
                 <div class="order-card__badges">
-                  <span class="badge badge--paid">Payée</span>
-                  <span class="badge badge--validated">Validée</span>
+                  <!-- Statuts Mobile -->
+                  @if (order.payment_status === 'REFUNDED') {
+                    <span class="badge badge--refunded">Remboursé</span>
+                  } @else {
+                    <span class="badge badge--paid">Payée</span>
+                  }
+                  @if (order.status === 'CANCELLED') {
+                    <span class="badge badge--cancelled">Annulée</span>
+                  } @else {
+                    <span class="badge badge--validated">Validée</span>
+                  }
                 </div>
               </div>
 
@@ -513,6 +532,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       white-space: nowrap;
     }
 
+    /* Styles ajoutés pour les statuts dynamiques */
     .badge--paid {
       background: #dcfce7;
       color: #166534;
@@ -521,6 +541,16 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
     .badge--validated {
       background: #eff6ff;
       color: var(--jd-navy, #0a2a66);
+    }
+
+    .badge--cancelled {
+      background: #fef2f2;
+      color: #b91c1c;
+    }
+
+    .badge--refunded {
+      background: #fffbeb;
+      color: #92400e;
     }
 
     .col-actions {

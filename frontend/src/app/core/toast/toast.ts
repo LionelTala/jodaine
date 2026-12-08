@@ -1,4 +1,12 @@
-import { Component, Injectable, OnDestroy, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  Injectable,
+  OnDestroy,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
 
@@ -146,6 +154,7 @@ export class ToastService implements OnDestroy {
 
 @Component({
   selector: 'app-toast-container',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="ja-toast-viewport" aria-label="Notifications">
       @for (toast of toastService.toasts(); track toast.id) {

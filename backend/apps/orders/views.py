@@ -137,6 +137,10 @@ class OrderCreateSerializer(serializers.Serializer):
     lines = OrderLineInputSerializer(many=True, allow_empty=False)
 
 
+class CancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=255)
+
+
 # ---------- Vues ----------
 
 @api_view(["GET", "POST"])
@@ -232,6 +236,22 @@ def orders_by_customer_view(request, customer_id):
         "count": count, "page": page, "page_size": page_size,
         "results": [_order_out(o) for o in rows],
     })
+
+
+@api_view(["POST"])
+@parser_classes([JSONParser, FormParser, MultiPartParser])
+def order_cancel_view(request, order_id):
+    _require(request, "orders.cancel")
+    if not _enforce_csrf(request):
+        return build_error("csrf_failed", 403)
+    ser = CancelSerializer(data=request.data)
+    if not ser.is_valid():
+        return build_error("validation_error", 400, errors=ser.errors)
+    try:
+        order = services.cancel_order(order_id, ser.validated_data["reason"], request.user)
+    except services.OrderError as exc:
+        return build_error("validation_error", 400, errors={exc.field or "detail": [exc.message]})
+    return Response(_order_out(order, with_lines=True), status=200)
 
 
 @api_view(["GET"])

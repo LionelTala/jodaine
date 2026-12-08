@@ -65,8 +65,8 @@ export interface OrderItem {
   id: number;
   reference: string;
   customer: OrderCustomerRef;
-  status: 'VALIDATED' | string;
-  payment_status: 'PAID' | string;
+  status: 'VALIDATED' | 'CANCELLED' | string;
+  payment_status: 'PAID' | 'REFUNDED' | string;
   payment_recorded_at: string;
   payment_recorded_by: OrderUserRef | null;
   total_catalogue: string;
@@ -107,6 +107,10 @@ export interface OrderCreatePayload {
   customer: number;
   notes?: string;
   lines: OrderCreateLinePayload[];
+}
+
+export interface OrderCancelPayload {
+  reason: string;
 }
 
 export interface OrderHistoryEntry {
@@ -190,6 +194,13 @@ export class OrdersApiService {
   create(payload: OrderCreatePayload): Observable<OrderItem> {
     return this.api
       .post<OrderItem>(this.basePath, payload)
+      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
+  }
+
+  // ↓ NOUVELLE MÉTHODE ICI ↓
+  cancel(id: number, payload: OrderCancelPayload): Observable<OrderItem> {
+    return this.api
+      .post<OrderItem>(`${this.basePath}${id}/cancel/`, payload)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 

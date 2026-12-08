@@ -108,6 +108,63 @@ def _build_line(order, product, fmt, quantity, applied_unit_price):
 
 # ---------- Création complète ----------
 
+def cancel_order(order_id, reason, actor):
+    """Annule une commande validée. Transaction atomique complète."""
+    if not reason or not reason.strip():
+        raise OrderError("Le motif d''annulation est obligatoire.", field="reason")
+    
+    with transaction.atomic():
+        try:
+            order = Order.objects.select_for_update().get(pk=order_id)
+        except Order.DoesNotExist:
+            raise OrderError("Commande introuvable.", field="detail")
+            
+        if order.status == Order.Status.CANCELLED:
+            raise OrderError("Cette commande est déjà annulée.", field="detail")
+        if order.status != Order.Status.VALIDATED:
+            raise OrderError("Seules les commandes validées peuvent être annulées.", field="detail")
+
+        # 1. Restaurer le stock
+        stock_lines = []
+        for line in order.lines.all():
+            product = line.product
+            packs, bottles = _format_to_stock_lines(product, line.format, line.quantity)
+            stock_lines.append((product, packs, bottles))
+        try:
+            stock_services.reverse_sale(str(order.pk), stock_lines, f"Annulation {order.reference} : {reason}", actor)
+        except stock_services.StockError as exc:
+            raise OrderError(f"Erreur stock : {exc.message}", field="stock")
+
+        # 2. Retirer les emballages rendus
+        try:
+            empties_services.reverse_returns_for_sale(str(order.pk), f"Annulation {order.reference}", actor)
+        except empties_services.EmptyError as exc:
+            raise OrderError(f"Erreur emballages : {exc.message}", field="empties")
+
+        # 3. Remboursement caisse
+        from apps.cash import services as cash_services
+        try:
+            cash_services.create_cancel_entry(order, reason, actor)
+        except Exception as exc:
+            raise OrderError(f"Erreur caisse : {exc}", field="cash")
+
+        # 4. Changer le statut de la commande
+        order.status = Order.Status.CANCELLED
+        order.payment_status = Order.PaymentStatus.REFUNDED
+        order.save() # Le save() a été modifié pour autoriser cette transition
+
+        # 5. Audit
+        AuditLog.objects.create(
+            action=AuditLog.Action.ORDER_CANCELLED,
+            actor=actor if actor and actor.is_authenticated else None,
+            actor_label=(actor.username if actor and actor.is_authenticated else "")[:150],
+            target=None, target_label=f"order:{order.pk}"[:150],
+            details={"order_id": order.pk, "reference": order.reference, "reason": reason},
+        )
+
+    return order
+
+
 def create_order(data, actor):
     """Crée une commande validée et payée, avec sortie de stock et retours
     d'emballages. Toute erreur annule l'ensemble (transaction atomique).

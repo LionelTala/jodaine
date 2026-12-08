@@ -305,9 +305,14 @@ describe('Permissions individuelles et historique (Mission 03 — Partie 2)', ()
     emptyHttp.verify();
   });
 
-  it('permissionGuard et fiche utilisateur : autorisation, refus avec toast et boutons selon can', () => {
+  it('permissionGuard et fiche utilisateur : autorisation, refus avec toast et boutons selon can', async () => {
     const state = { url: '/stock' } as RouterStateSnapshot;
     const guard = permissionGuard('stock.read');
+
+    // Lot 2 : le guard ne fetch plus, on déclenche le bootstrap nous-mêmes.
+    auth.bootstrapAuth();
+    http.expectOne(`${API}/auth/me/`).flush({ user: EMPLOYEE_AUTH_USER });
+    await new Promise((r) => setTimeout(r, 0));
 
     let guardResult: GuardResult | undefined;
     const rawResult = TestBed.runInInjectionContext(() => guard({} as never, state));
@@ -315,9 +320,8 @@ describe('Permissions individuelles et historique (Mission 03 — Partie 2)', ()
       (rawResult as Observable<GuardResult>).subscribe((val) => {
         guardResult = val;
       });
-      http.expectOne(`${API}/auth/me/`).flush({ user: EMPLOYEE_AUTH_USER });
     } else if (rawResult instanceof Promise) {
-      void rawResult.then((val) => {
+      await rawResult.then((val) => {
         guardResult = val;
       });
     } else {
@@ -338,7 +342,7 @@ describe('Permissions individuelles et historique (Mission 03 — Partie 2)', ()
         allowedResult = val;
       });
     } else if (allowedRaw instanceof Promise) {
-      void allowedRaw.then((val) => {
+      await allowedRaw.then((val) => {
         allowedResult = val;
       });
     } else {

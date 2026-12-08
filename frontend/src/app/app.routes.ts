@@ -1,26 +1,16 @@
-import { inject } from '@angular/core';
-import { CanActivateFn, CanMatchFn, Router, Routes } from '@angular/router';
+import { CanActivateFn, Routes } from '@angular/router';
 import { LandingPageComponent } from './pages/landing/landing-page.component';
 
 import {
   anyPermissionGuard,
   authGuard,
   guestGuard,
+  landingForVisitorsOnly,
   permissionGuard,
+  redirectAuthenticatedFromRoot,
   roleGuard,
 } from './core/auth/auth.guards';
-import { AuthService } from './core/auth/auth.service';
 import { AppLayoutComponent } from './layout/app-layout';
-
-/** La page d'accueil publique n'est servie qu'aux visiteurs non connectés. */
-const landingForVisitorsOnly: CanMatchFn = () => !inject(AuthService).isAuthenticated();
-
-/** Redirige un utilisateur déjà connecté vers /accueil lorsqu'il ouvre /. */
-const redirectAuthenticatedFromRoot: CanActivateFn = () => {
-  const auth = inject(AuthService);
-  const router = inject(Router);
-  return auth.isAuthenticated() ? router.createUrlTree(['/accueil']) : true;
-};
 
 export const routes: Routes = [
   {
@@ -40,11 +30,7 @@ export const routes: Routes = [
     component: AppLayoutComponent,
     canActivate: [authGuard],
     children: [
-      {
-        path: '',
-        pathMatch: 'full',
-        redirectTo: 'accueil',
-      },
+      { path: '', pathMatch: 'full', redirectTo: 'accueil' },
       {
         path: 'accueil',
         data: { breadcrumb: 'Accueil' },
@@ -272,11 +258,7 @@ export const routes: Routes = [
         canActivate: [permissionGuard('products.view')],
         data: { breadcrumb: 'Catalogue' },
         children: [
-          {
-            path: '',
-            pathMatch: 'full',
-            redirectTo: 'produits',
-          },
+          { path: '', pathMatch: 'full', redirectTo: 'produits' },
           {
             path: 'marques',
             data: { breadcrumb: 'Marques' },
@@ -387,8 +369,5 @@ export const routes: Routes = [
       },
     ],
   },
-  {
-    path: '**',
-    redirectTo: '',
-  },
+  { path: '**', redirectTo: '' },
 ];

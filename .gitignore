@@ -39,3 +39,6 @@ Thumbs.db
 # DÃ©ploiement
 backend/tmp/
 '@
+
+# Ignorer le .htaccess généré dans le dossier de build
+/dist/frontend/browser/.htaccess

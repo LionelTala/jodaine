@@ -1,7 +1,16 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subject, debounceTime, distinctUntilChanged, takeUntil } from 'rxjs';
+import { Subject, debounceTime, distinctUntilChanged, startWith, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import { BrandItem, BrandListQuery, CatalogApiService } from '../../core/catalog/catalog.api';
@@ -12,8 +21,25 @@ import { PageHeaderComponent } from '../../shared/page-header';
 
 type StatusFilterValue = '' | 'true' | 'false';
 
+interface BrandsViewState {
+  brands: BrandItem[];
+  totalCount: number;
+  page: number;
+  loading: boolean;
+  error: string | null;
+}
+
+const INITIAL_VIEW_STATE: BrandsViewState = {
+  brands: [],
+  totalCount: 0,
+  page: 1,
+  loading: true,
+  error: null,
+};
+
 @Component({
   selector: 'app-catalog-brands',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [ReactiveFormsModule, PageHeaderComponent, ModalComponent],
   template: `
     <div class="brands-page">
@@ -630,11 +656,16 @@ export class BrandsComponent implements OnInit, OnDestroy {
 
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
 
-  protected readonly brands = signal<BrandItem[]>([]);
-  protected readonly loading = signal<boolean>(true);
-  protected readonly loadError = signal<string | null>(null);
-  protected readonly totalCount = signal<number>(0);
-  protected readonly page = signal<number>(1);
+  /** Source de vérité unique de l'état de la page. Toute écriture est atomique. */
+  protected readonly viewState = signal<BrandsViewState>(INITIAL_VIEW_STATE);
+
+  /** Signaux dérivés pour le template — aucune écriture directe. */
+  protected readonly brands = computed(() => this.viewState().brands);
+  protected readonly loading = computed(() => this.viewState().loading);
+  protected readonly loadError = computed(() => this.viewState().error);
+  protected readonly totalCount = computed(() => this.viewState().totalCount);
+  protected readonly page = computed(() => this.viewState().page);
+
   protected readonly pageSize = signal<number>(10);
 
   protected readonly search = signal<string>('');
@@ -652,15 +683,43 @@ export class BrandsComponent implements OnInit, OnDestroy {
     name: ['', [Validators.required]],
   });
 
+  /** État du FormControl matérialisé en signal pour compatibilité OnPush. */
+  private readonly formStatus = toSignal(
+    this.form.statusChanges.pipe(startWith(this.form.status)),
+    { initialValue: this.form.status },
+  );
+
+  /** État "touched" matérialisé en signal pour compatibilité OnPush. */
+  private readonly formTouched = signal<boolean>(false);
+
+  /** Recalculé quand le formulaire change d'état OU quand son touched change. */
+  protected readonly nameError = computed<string | null>(() => {
+    this.formStatus();
+    this.formTouched();
+    const srv = this.serverNameError();
+    if (srv) {
+      return srv;
+    }
+    const ctrl = this.form.controls.name;
+    if (ctrl.touched && ctrl.hasError('required')) {
+      return 'Le nom de la marque est obligatoire.';
+    }
+    return null;
+  });
+
+  protected readonly totalPages = computed(() =>
+    Math.max(1, Math.ceil(this.totalCount() / this.pageSize())),
+  );
+
   ngOnInit(): void {
     this.searchInput$
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
       .subscribe((term) => {
         this.search.set(term);
-        this.page.set(1);
-        this.syncQueryAndLoad();
+        this.syncQuery();
       });
 
+    // SOURCE UNIQUE DE VÉRITÉ : l'URL. Un seul fetch par navigation.
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
       const qSearch = params.get('search') ?? '';
       const rawActive = params.get('is_active') ?? '';
@@ -671,7 +730,6 @@ export class BrandsComponent implements OnInit, OnDestroy {
 
       this.search.set(qSearch);
       this.statusFilter.set(qActive);
-      this.page.set(qPage);
 
       this.loadBrands({
         search: qSearch,
@@ -680,15 +738,16 @@ export class BrandsComponent implements OnInit, OnDestroy {
         page_size: this.pageSize(),
       });
     });
+
+    // Synchronisation "touched" pour OnPush.
+    this.form.statusChanges
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => this.formTouched.set(this.form.controls.name.touched));
   }
 
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
-  }
-
-  protected totalPages(): number {
-    return Math.max(1, Math.ceil(this.totalCount() / this.pageSize()));
   }
 
   protected onSearchInput(event: Event): void {
@@ -699,16 +758,14 @@ export class BrandsComponent implements OnInit, OnDestroy {
   protected onStatusChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.statusFilter.set(select.value as StatusFilterValue);
-    this.page.set(1);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected goToPage(nextPage: number): void {
     if (nextPage < 1 || nextPage > this.totalPages()) {
       return;
     }
-    this.page.set(nextPage);
-    this.syncQueryAndLoad();
+    this.syncQuery({ page: nextPage });
   }
 
   protected openCreateModal(): void {
@@ -719,6 +776,7 @@ export class BrandsComponent implements OnInit, OnDestroy {
     this.serverNameError.set(null);
     this.submitting.set(false);
     this.form.reset({ name: '' });
+    this.formTouched.set(false);
     this.formModalOpen.set(true);
   }
 
@@ -730,6 +788,7 @@ export class BrandsComponent implements OnInit, OnDestroy {
     this.serverNameError.set(null);
     this.submitting.set(false);
     this.form.reset({ name: brand.name });
+    this.formTouched.set(false);
     this.formModalOpen.set(true);
   }
 
@@ -742,18 +801,6 @@ export class BrandsComponent implements OnInit, OnDestroy {
     this.serverNameError.set(null);
   }
 
-  protected nameError(): string | null {
-    const srv = this.serverNameError();
-    if (srv) {
-      return srv;
-    }
-    const ctrl = this.form.controls.name;
-    if (ctrl.touched && ctrl.hasError('required')) {
-      return 'Le nom de la marque est obligatoire.';
-    }
-    return null;
-  }
-
   protected submitForm(): void {
     if (!this.canManage() || this.submitting()) {
       return;
@@ -763,6 +810,7 @@ export class BrandsComponent implements OnInit, OnDestroy {
 
     if (this.form.invalid) {
       this.form.markAllAsTouched();
+      this.formTouched.set(true);
       return;
     }
 
@@ -770,6 +818,7 @@ export class BrandsComponent implements OnInit, OnDestroy {
     if (!trimmedName) {
       this.form.controls.name.setValue('');
       this.form.controls.name.markAsTouched();
+      this.formTouched.set(true);
       return;
     }
 
@@ -851,11 +900,16 @@ export class BrandsComponent implements OnInit, OnDestroy {
     });
   }
 
-  private syncQueryAndLoad(): void {
+  /**
+   * Unique point de navigation. Ne fetch PAS directement.
+   * Le fetch est déclenché par l'abonné queryParamMap (source unique de vérité).
+   */
+  private syncQuery(overrides: { page?: number } = {}): void {
+    const nextPage = overrides.page ?? (this.search() || this.statusFilter() ? 1 : this.page());
     const queryParams: Record<string, string | number | null> = {
       search: this.search() || null,
       is_active: this.statusFilter() || null,
-      page: this.page() > 1 ? this.page() : null,
+      page: nextPage > 1 ? nextPage : null,
     };
 
     void this.router.navigate([], {
@@ -863,15 +917,9 @@ export class BrandsComponent implements OnInit, OnDestroy {
       queryParams,
       queryParamsHandling: 'merge',
     });
-
-    this.loadBrands({
-      search: this.search(),
-      is_active: this.statusFilter(),
-      page: this.page(),
-      page_size: this.pageSize(),
-    });
   }
 
+  /** Fetch direct (hors navigation) — utilisé après create/update/toggle. */
   private reloadCurrent(): void {
     this.loadBrands({
       search: this.search(),
@@ -881,23 +929,33 @@ export class BrandsComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * Un seul set() sur viewState par réponse HTTP.
+   * En cas d'erreur, on conserve les données précédentes (pas de flash "Aucune marque").
+   */
   private loadBrands(query: BrandListQuery): void {
-    this.loading.set(true);
-    this.loadError.set(null);
+    this.viewState.update((s) => ({ ...s, loading: true, error: null }));
 
-    this.catalogApi.listBrands(query).subscribe({
-      next: (res) => {
-        this.brands.set(res.results ?? []);
-        this.totalCount.set(res.count ?? 0);
-        this.page.set(res.page || query.page || 1);
-        this.loading.set(false);
-      },
-      error: (err: ApiError) => {
-        this.brands.set([]);
-        this.totalCount.set(0);
-        this.loading.set(false);
-        this.loadError.set(err.message || 'Impossible de charger les marques.');
-      },
-    });
+    this.catalogApi
+      .listBrands(query)
+      .pipe(takeUntil(this.destroy$))
+      .subscribe({
+        next: (res) => {
+          this.viewState.set({
+            brands: res.results ?? [],
+            totalCount: res.count ?? 0,
+            page: res.page || query.page || 1,
+            loading: false,
+            error: null,
+          });
+        },
+        error: (err: ApiError) => {
+          this.viewState.update((s) => ({
+            ...s,
+            loading: false,
+            error: err.message || 'Impossible de charger les marques.',
+          }));
+        },
+      });
   }
 }

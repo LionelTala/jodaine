@@ -2,7 +2,7 @@ import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { Router, RouterStateSnapshot, UrlTree, provideRouter } from '@angular/router';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, isObservable, Observable } from 'rxjs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { API_BASE_URL } from '../config/api-base-url.token';
@@ -24,6 +24,14 @@ const MOCK_USER: UserOut = {
   role: 'ADMIN',
   permissions: ['stock.view'],
 };
+
+/** Résout un résultat de guard qui peut être synchrone OU Observable (Lot 2). */
+async function resolveGuardResult<T>(result: T | Observable<T>): Promise<T> {
+  if (isObservable(result)) {
+    return firstValueFrom(result);
+  }
+  return result;
+}
 
 describe('Authentification, intercepteurs, guards et toasts', () => {
   let http: HttpTestingController;
@@ -136,11 +144,17 @@ describe('Authentification, intercepteurs, guards et toasts', () => {
     expect(auth.status()).toBe('anonymous');
     expect(toast.toasts().length).toBe(0);
 
+    // ← ADAPTÉ LOT 2 : une erreur réseau ne déconnecte PLUS visuellement.
+    // Avant : status() === 'anonymous'. Désormais : status() === 'unreachable'.
+    auth.resetLocalState();
     const pNet = firstValueFrom(auth.loadCurrentUser());
     http.expectOne(`${API}/auth/me/`).error(new ProgressEvent('error'), { status: 0, statusText: 'Unknown Error' });
     expect(await pNet).toBeNull();
-    expect(auth.status()).toBe('anonymous');
-    expect(toast.toasts().some((t) => t.message.includes('Impossible de joindre le serveur'))).toBe(true);
+    expect(auth.status()).toBe('unreachable');
+    expect(auth.isUnreachable()).toBe(true);
+    expect(auth.isAuthenticated()).toBe(false);
+    // Aucun toast de déconnexion n'est émis par AuthService lui-même.
+    // (Les toasts réseau sont gérés par httpErrorInterceptor, testés plus bas.)
   });
 
   it('déconnexion réussie et déconnexion avec échec réseau vident l état local', async () => {
@@ -316,7 +330,7 @@ describe('Authentification, intercepteurs, guards et toasts', () => {
     expect(toast.toasts().some((t) => t.message === 'Succès')).toBe(false);
   });
 
-  it('guards et sanitizeReturnUrl refusent //evil.com, https://evil.com et javascript:', () => {
+  it('guards et sanitizeReturnUrl refusent //evil.com, https://evil.com et javascript:', async () => {
     expect(sanitizeReturnUrl('/commandes/12')).toBe('/commandes/12');
     expect(sanitizeReturnUrl('//evil.com')).toBeNull();
     expect(sanitizeReturnUrl('https://evil.com/phish')).toBeNull();
@@ -324,13 +338,20 @@ describe('Authentification, intercepteurs, guards et toasts', () => {
 
     auth.resetLocalState();
     const state = { url: 'https://evil.com' } as RouterStateSnapshot;
-    const guardRes = TestBed.runInInjectionContext(() => authGuard({} as never, state));
+
+    // ← ADAPTÉ LOT 2 : les guards peuvent retourner un Observable si l'état
+    // est 'unknown'. On résout via resolveGuardResult().
+    const guardRes = await resolveGuardResult(
+      TestBed.runInInjectionContext(() => authGuard({} as never, state)),
+    );
     expect(guardRes).toBeInstanceOf(UrlTree);
     const treeSerialized = router.serializeUrl(guardRes as UrlTree);
     expect(treeSerialized).toContain('/login');
     expect(treeSerialized).not.toContain('evil.com');
 
-    const guestRes = TestBed.runInInjectionContext(() => guestGuard({} as never, state));
+    const guestRes = await resolveGuardResult(
+      TestBed.runInInjectionContext(() => guestGuard({} as never, state)),
+    );
     expect(guestRes).toBe(true);
   });
 });

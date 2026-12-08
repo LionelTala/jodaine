@@ -144,6 +144,32 @@ def cancel_movement(movement, reason, actor):
     return counter
 
 
+def create_cancel_entry(order, reason, actor):
+    """Crée une dépense compensatoire (direction=OUT) pour annuler l'entrée de vente."""
+    from django.utils import timezone
+    
+    existing = CashMovement.objects.filter(
+        origin=CashMovement.Origin.MANUAL, 
+        description__icontains=f"Annulation commande {order.reference}"
+    ).first()
+    if existing:
+        return existing
+
+    now = timezone.now()
+    reference = _next_reference(now.year, "OUT")
+    return CashMovement.objects.create(
+        reference=reference,
+        direction=CashMovement.Direction.OUT,
+        amount=order.total_paid,
+        payment_method=CashMovement.PaymentMethod.CASH,
+        expense_category=CashMovement.ExpenseCategory.AUTRES_DEPENSES,
+        description=f"Annulation commande {order.reference} - {reason}",
+        origin=CashMovement.Origin.MANUAL,
+        order=None,
+        created_by=actor if actor and actor.is_authenticated else None,
+    )
+
+
 def create_order_entry(order, actor):
     """Crée l'entrée de caisse automatique liée à une commande.
 

@@ -1,13 +1,30 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import { Observable, catchError, finalize, map, of, tap, throwError } from 'rxjs';
+import {
+  Observable,
+  Subject,
+  catchError,
+  finalize,
+  map,
+  of,
+  takeUntil,
+  tap,
+  throwError,
+  timeout,
+} from 'rxjs';
 
 import { toApiError } from '../models/api-error.model';
 import { ApiService } from '../services/api.service';
 import { ToastService } from '../toast/toast';
 
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
-export type AuthStatus = 'unknown' | 'authenticated' | 'anonymous';
+export type AuthStatus = 'unknown' | 'authenticated' | 'anonymous' | 'unreachable';
+
+/** Délai maximal pour la requête de démarrage `auth/me/`. */
+export const AUTH_BOOTSTRAP_TIMEOUT_MS = 20_000;
+
+/** Délai avant nouvel essai automatique quand le serveur est injoignable. */
+export const AUTH_RETRY_DELAY_MS = 5_000;
 
 export interface UserOut {
   id: number | string;
@@ -88,9 +105,43 @@ export class AuthService {
   private csrfTokenMemory: string | null = null;
   private sessionExpiredToastShown = false;
 
+  /** Émis une fois que l'état d'auth est connu (authenticated / anonymous / unreachable). */
+  private readonly _stateReady = new Subject<AuthStatus>();
+
+  /** Indique si un bootstrap est déjà en cours (évite les appels concurrents). */
+  private bootstrapping = false;
+
+  /** Timer du retry automatique quand le serveur est injoignable. */
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private readonly _destroy$ = new Subject<void>();
+
   readonly user = this._user.asReadonly();
   readonly status = this._status.asReadonly();
   readonly isAuthenticated = computed(() => this._status() === 'authenticated' && this._user() !== null);
+  readonly isUnreachable = computed(() => this._status() === 'unreachable');
+  readonly isUnknown = computed(() => this._status() === 'unknown');
+
+  /**
+   * Observable sur lequel les guards peuvent attendre que l'état soit connu.
+   * Émet immédiatement si l'état est déjà connu, sinon attend la prochaine émission.
+   */
+  readonly stateReady$: Observable<AuthStatus> = new Observable<AuthStatus>((subscriber) => {
+    const current = this._status();
+    if (current !== 'unknown') {
+      subscriber.next(current);
+      subscriber.complete();
+      return;
+    }
+    const sub = this._stateReady.subscribe({
+      next: (s) => {
+        subscriber.next(s);
+        subscriber.complete();
+      },
+      error: (e) => subscriber.error(e),
+    });
+    return () => sub.unsubscribe();
+  });
 
   getCsrfToken(): string | null {
     return this.csrfTokenMemory;
@@ -113,6 +164,61 @@ export class AuthService {
     );
   }
 
+  /**
+   * Démarre la vérification d'authentification en ARRIÈRE-PLAN.
+   * Ne bloque JAMAIS le bootstrap. Met à jour `_status` une fois résolu.
+   * - 401 → 'anonymous' (seul cas de déconnexion)
+   * - 200 → 'authenticated'
+   * - réseau / 5xx / timeout → 'unreachable' (pas de déconnexion visuelle)
+   */
+  bootstrapAuth(): void {
+    if (this.bootstrapping || this._status() !== 'unknown') {
+      return;
+    }
+    this.bootstrapping = true;
+
+    this.api
+      .get<MeResponse>('auth/me/')
+      .pipe(
+        timeout(AUTH_BOOTSTRAP_TIMEOUT_MS),
+        tap((res) => {
+          this._user.set(res.user);
+          this._status.set('authenticated');
+          this.sessionExpiredToastShown = false;
+        }),
+        catchError((err: unknown) => {
+          const apiErr = toApiError(err);
+          if (apiErr.status === 401) {
+            this._user.set(null);
+            this._status.set('anonymous');
+          } else {
+            // Réseau, 5xx, timeout : on ne déconnecte PAS.
+            this._status.set('unreachable');
+            this.scheduleRetry();
+          }
+          return of(null);
+        }),
+        finalize(() => {
+          this.bootstrapping = false;
+          this.emitStateReady();
+        }),
+        takeUntil(this._destroy$),
+      )
+      .subscribe();
+  }
+
+  /**
+   * Relance manuellement la vérification (bouton « Réessayer »).
+   * Repasse l'état à 'unknown' puis relance.
+   */
+  retryBootstrap(): void {
+    this.clearRetry();
+    this._status.set('unknown');
+    this.bootstrapping = false;
+    this.bootstrapAuth();
+  }
+
+  /** Conservé pour compatibilité (utilisé ailleurs). */
   loadCurrentUser(): Observable<UserOut | null> {
     return this.api.get<MeResponse>('auth/me/').pipe(
       map((res) => res.user),
@@ -124,12 +230,14 @@ export class AuthService {
       catchError((err: unknown) => {
         const apiErr = toApiError(err);
         this._user.set(null);
-        this._status.set('anonymous');
-        if (apiErr.status === 401 || apiErr.kind === 'network' || apiErr.kind === 'server') {
-          return of(null);
+        if (apiErr.status === 401) {
+          this._status.set('anonymous');
+        } else {
+          this._status.set('unreachable');
         }
         return of(null);
       }),
+      finalize(() => this.emitStateReady()),
     );
   }
 
@@ -147,6 +255,7 @@ export class AuthService {
         this._user.set(res.user);
         this._status.set('authenticated');
         this.sessionExpiredToastShown = false;
+        this.emitStateReady();
       }),
       map((res) => res.user),
       catchError((err: unknown) => throwError(() => toApiError(err))),
@@ -212,20 +321,46 @@ export class AuthService {
     this._user.set(null);
     this._status.set('anonymous');
     this.csrfTokenMemory = null;
+    this.emitStateReady();
   }
 
   markAppInitialized(): void {
     if (this._status() === 'unknown') {
       this._status.set('anonymous');
+      this.emitStateReady();
     }
   }
 
+  /** Conservé pour compatibilité — n'est plus utilisé par le boot. */
   withInitFallback(): Observable<UserOut | null> {
     return this.loadCurrentUser().pipe(
       finalize(() => {
         this.markAppInitialized();
       }),
     );
+  }
+
+  private emitStateReady(): void {
+    const s = this._status();
+    if (s !== 'unknown') {
+      this._stateReady.next(s);
+    }
+  }
+
+  private scheduleRetry(): void {
+    this.clearRetry();
+    this.retryTimer = setTimeout(() => {
+      if (this._status() === 'unreachable') {
+        this.retryBootstrap();
+      }
+    }, AUTH_RETRY_DELAY_MS);
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer !== null) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
   }
 }
 

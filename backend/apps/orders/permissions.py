@@ -15,3 +15,10 @@ register(
     description="Permet de créer et valider des commandes.",
     base=False,
 )
+register(
+    "orders.cancel",
+    "Annuler des commandes",
+    module="orders", module_label="Commandes",
+    description="Permet d''annuler une commande validée et de restaurer le stock.",
+    base=False,
+)

@@ -206,6 +206,25 @@ def check_returns(lines):
             )
 
 
+def reverse_returns_for_sale(source_id, reason, user):
+    """Annule les retours d'emballages d'une vente (retire les vides du stock)."""
+    if EmptyMovement.objects.filter(
+        source_type="sale_cancel", source_id=str(source_id)
+    ).exists():
+        return
+    with transaction.atomic():
+        # Récupérer les mouvements de retour initiaux
+        movements = EmptyMovement.objects.filter(
+            source_type="order", source_id=str(source_id), kind=EmptyMovement.Kind.RETURN_FROM_CLIENT
+        )
+        for m in movements:
+            _record(
+                m.container_type, EmptyMovement.Kind.CORRECTION,
+                -m.bottles_delta, reason, user,
+                source_type="sale_cancel", source_id=str(source_id),
+            )
+
+
 def record_returns_for_sale(source_id, lines, user, *, source_type="sale", reason="Retour de vente"):
     if not source_id:
         raise EmptyError("`source_id` est obligatoire.")

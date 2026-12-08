@@ -246,6 +246,21 @@ def reverse_movement(movement, reason, user):
         )
 
 
+def reverse_sale(source_id, lines, reason, user):
+    """Annule une sortie de vente en réintégrant le stock (idempotent)."""
+    if StockMovement.objects.filter(
+        source_type="sale_cancel", source_id=str(source_id)
+    ).exists():
+        return
+    with transaction.atomic():
+        for product, packs, bottles in lines:
+            qty = _packs_to_bottles(product, packs, bottles)
+            _record_movement(
+                product, StockMovement.Kind.CORRECTION, qty, reason, user,
+                source_type="sale_cancel", source_id=str(source_id),
+            )
+
+
 def issue_for_sale(source_id, lines, user):
     """Sortie de stock pour une vente (réservé au futur module de vente).
 

@@ -13,6 +13,7 @@ describe('StockReceiptsComponent - soumission DOM reelle', () => {
   const createReceiptMock = vi.fn();
 
   beforeEach(async () => {
+    TestBed.resetTestingModule();
     createReceiptMock.mockReset();
     createReceiptMock.mockReturnValue(of({ id: 1 }));
 

@@ -175,8 +175,7 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     prevReq.flush({ name: 'Format 65 cl', exists: true, id: 50 });
   });
 
-  it('marques : liste, recherche 300ms, filtre statut, pagination, état vide, création/modification/erreur doublon, activation/désactivation', () => {
-    vi.useFakeTimers();
+  it('marques : liste, recherche 300ms, filtre statut, pagination, état vide, création/modification/erreur doublon, activation/désactivation', async () => {
     auth.login({ identifier: 'gest', password: 'pw' }).subscribe();
     http.expectOne(`${API}/auth/login/`).flush({ user: MANAGE_USER, csrfToken: 'tok' });
 
@@ -190,11 +189,12 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     expect(fixture.nativeElement.textContent).toContain('Brasseries du Cameroun');
     expect(fixture.nativeElement.textContent).toContain('Page 1 sur 2');
 
-    // Pagination suivant
+    // Pagination suivant — Lot 1 : fetch déplacé dans queryParamMap, attendre la propagation
     const nextBtn: HTMLButtonElement = Array.from(
       fixture.nativeElement.querySelectorAll('.pagination-btns button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => (b.textContent ?? '').includes('Suivant')) as HTMLButtonElement;
     nextBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
     const page2Req = http.expectOne(
       (r) => r.url === `${API}/catalog/brands/` && r.params.get('page') === '2',
     );
@@ -202,30 +202,32 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('Aucune marque trouvée.');
 
-    // Recherche après 300ms
+    // Recherche après 300ms — Lot 1 : attendre le debounce réel + propagation queryParamMap
     const searchInput: HTMLInputElement = fixture.nativeElement.querySelector('#brand-search');
     searchInput.value = '33 export';
     searchInput.dispatchEvent(new Event('input'));
-    vi.advanceTimersByTime(299);
+    await new Promise((r) => setTimeout(r, 299));
     http.expectNone((r) => r.params.get('search') === '33 export');
-    vi.advanceTimersByTime(1);
+    await new Promise((r) => setTimeout(r, 1));
+    await new Promise((r) => setTimeout(r, 0));
     const searchReq = http.expectOne(
       (r) => r.url === `${API}/catalog/brands/` && r.params.get('search') === '33 export',
     );
     searchReq.flush({ count: 0, page: 1, page_size: 10, results: [] });
     fixture.detectChanges();
 
-    // Filtre statut
+    // Filtre statut — Lot 1 : attendre la propagation queryParamMap
     const statusSelect: HTMLSelectElement = fixture.nativeElement.querySelector('#brand-status');
     statusSelect.value = 'true';
     statusSelect.dispatchEvent(new Event('change'));
+    await new Promise((r) => setTimeout(r, 0));
     const filterReq = http.expectOne(
       (r) => r.url === `${API}/catalog/brands/` && r.params.get('is_active') === 'true',
     );
     filterReq.flush({ count: 1, page: 1, page_size: 10, results: [SAMPLE_BRANDS[0]] });
     fixture.detectChanges();
 
-    // Création avec erreur de doublon puis succès
+    // Création avec erreur de doublon puis succès (inchangé — flux direct)
     const createBtn: HTMLButtonElement = Array.from(
       fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => (b.textContent ?? '').includes('Nouvelle marque')) as HTMLButtonElement;
@@ -319,8 +321,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     const reloadAfterAct = http.expectOne((r) => r.url === `${API}/catalog/brands/`);
     reloadAfterAct.flush({ count: 1, page: 1, page_size: 10, results: [SAMPLE_BRANDS[0]] });
     fixture.detectChanges();
-
-    vi.useRealTimers();
   });
 
   it('catégories : liste, code majuscules/validation, verrouillage en édition, création, désactivation et lecture seule', () => {
@@ -340,7 +340,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     expect(text).toContain('Casier : vente au casier, au demi-casier et à la bouteille');
     expect(text).toContain('Carton : vente au carton et à la bouteille');
 
-    // Création + majuscules + validation code
     const newCatBtn: HTMLButtonElement = Array.from(
       fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => (b.textContent ?? '').includes('Nouvelle catégorie')) as HTMLButtonElement;
@@ -396,7 +395,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     fixture.detectChanges();
     expect(toast.toasts().some((t) => t.message === 'Catégorie créée.')).toBe(true);
 
-    // Édition : code et type verrouillés ("Non modifiable")
     const editCatBtn: HTMLButtonElement = Array.from(
       fixture.nativeElement.querySelectorAll('table button') as NodeListOf<HTMLButtonElement>,
     ).find((b) => (b.textContent ?? '').trim() === 'Modifier') as HTMLButtonElement;
@@ -405,7 +403,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     expect(fixture.nativeElement.textContent).toContain('Non modifiable');
     fixture.destroy();
 
-    // Lecture seule sans products.manage
     auth.login({ identifier: 'lecteur', password: 'pw' }).subscribe();
     http.expectOne(`${API}/auth/login/`).flush({ user: VIEW_ONLY_USER, csrfToken: 'tok' });
 
@@ -422,7 +419,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
   });
 
   it('navigation (products.view, absence de Produits), modale (Échap et focus) et garde de route', async () => {
-    // Sans permission : nav ne montre pas Catalogue, guard refuse
     auth.login({ identifier: 'nodroit', password: 'pw' }).subscribe();
     http.expectOne(`${API}/auth/login/`).flush({ user: NO_PERM_USER, csrfToken: 'tok' });
 
@@ -431,7 +427,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     expect(router.url).toBe('/');
     expect(toast.toasts().some((t) => t.message === "Vous n'avez pas les droits nécessaires.")).toBe(true);
 
-    // Avec products.view : groupe Catalogue visible avec Produits en première position
     auth.login({ identifier: 'lecteur', password: 'pw' }).subscribe();
     http.expectOne(`${API}/auth/login/`).flush({ user: VIEW_ONLY_USER, csrfToken: 'tok' });
 
@@ -440,7 +435,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     expect(catGroup?.items.map((i) => i.label)).toEqual(['Produits', 'Marques', 'Catégories']);
     expect(catGroup?.items[0]?.route).toBe('/catalogue/produits');
 
-    // Modale : Échap ferme et focus rendu
     const hostFixture = TestBed.createComponent(BrandsComponent);
     hostFixture.detectChanges();
     http.expectOne((r) => r.url === `${API}/catalog/brands/`).flush({
@@ -451,7 +445,6 @@ describe('Catalogue F1 — Marques et Catégories (Mission 05)', () => {
     });
     hostFixture.detectChanges();
 
-    // Passage en utilisateur avec products.manage pour tester l'ouverture et la fermeture par Échap
     auth.login({ identifier: 'gest', password: 'pw' }).subscribe();
     http.expectOne(`${API}/auth/login/`).flush({ user: MANAGE_USER, csrfToken: 'tok' });
     hostFixture.detectChanges();

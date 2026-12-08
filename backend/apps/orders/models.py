@@ -23,9 +23,11 @@ class Order(models.Model):
 
     class Status(models.TextChoices):
         VALIDATED = "VALIDATED", _("Validée")
+        CANCELLED = "CANCELLED", _("Annulée")
 
     class PaymentStatus(models.TextChoices):
         PAID = "PAID", _("Payée")
+        REFUNDED = "REFUNDED", _("Remboursée")
 
     reference = models.CharField(_("référence"), max_length=30, unique=True, db_index=True)
     customer = models.ForeignKey(
@@ -70,18 +72,30 @@ class Order(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                check=models.Q(status="VALIDATED"),
-                name="order_status_validated_only",
+                check=models.Q(status__in=["VALIDATED", "CANCELLED"]),
+                name="order_status_valid",
             ),
             models.CheckConstraint(
-                check=models.Q(payment_status="PAID"),
-                name="order_payment_paid_only",
+                check=models.Q(payment_status__in=["PAID", "REFUNDED"]),
+                name="order_payment_valid",
             ),
         ]
 
     def save(self, *args, **kwargs):
         if self.pk is not None:
-            raise ValueError("Une commande ne peut pas être modifiée.")
+            old = Order.objects.filter(pk=self.pk).values("status", "payment_status").first()
+            if old:
+                if old["status"] == "VALIDATED" and self.status == "CANCELLED":
+                    pass # Transition autorisée
+                elif old["status"] == "CANCELLED" and self.status == "CANCELLED":
+                    pass # Déjà annulée
+                elif old["status"] != self.status:
+                    raise ValueError("Transition de statut non autorisée.")
+                
+                if old["payment_status"] == "PAID" and self.payment_status == "REFUNDED":
+                    pass # Remboursement autorisé
+                elif old["payment_status"] != self.payment_status and old["payment_status"] != "REFUNDED":
+                    raise ValueError("Transition de paiement non autorisée.")
         super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
