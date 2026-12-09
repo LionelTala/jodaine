@@ -1,22 +1,2 @@
-@if (showOverlay()) {
-  <div class="boot-overlay" role="status" aria-live="polite">
-    <div class="boot-card">
-      @if (isUnknown()) {
-        <div class="boot-spinner" aria-hidden="true"></div>
-      }
-      <h1 class="boot-title">{{ title() }}</h1>
-      <p class="boot-message">{{ message() }}</p>
-
-      @if (isUnreachable()) {
-        <div class="boot-actions">
-          <button type="button" class="boot-btn boot-btn--primary" (click)="retry()">
-            Réessayer
-          </button>
-        </div>
-      }
-    </div>
-  </div>
-}
-
 <app-toast-container />
 <router-outlet />

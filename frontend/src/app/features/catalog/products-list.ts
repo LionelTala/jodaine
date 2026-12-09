@@ -1,4 +1,12 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnDestroy, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, debounceTime, distinctUntilChanged, takeUntil } from 'rxjs';
 
@@ -19,8 +27,27 @@ import { PageHeaderComponent } from '../../shared/page-header';
 
 type StatusFilterValue = '' | 'true' | 'false';
 
+interface ProductsFilters {
+  search: string;
+  category: string;
+  subcategory: string;
+  brand: string;
+  status: StatusFilterValue;
+  ordering: string;
+}
+
+const INITIAL_FILTERS: ProductsFilters = {
+  search: '',
+  category: '',
+  subcategory: '',
+  brand: '',
+  status: '',
+  ordering: '',
+};
+
 @Component({
   selector: 'app-catalog-products-list',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, PageHeaderComponent, ModalComponent],
   template: `
     <div class="products-page">
@@ -60,7 +87,7 @@ type StatusFilterValue = '' | 'true' | 'false';
             type="search"
             class="field-input"
             placeholder="Nom du produit, référence ou marque…"
-            [value]="search()"
+            [value]="filters().search"
             (input)="onSearchInput($event)"
           />
         </div>
@@ -70,7 +97,7 @@ type StatusFilterValue = '' | 'true' | 'false';
           <select
             id="product-category"
             class="field-select"
-            [value]="categoryFilter()"
+            [value]="filters().category"
             (change)="onCategoryChange($event)"
           >
             <option value="">Toutes</option>
@@ -85,7 +112,7 @@ type StatusFilterValue = '' | 'true' | 'false';
           <select
             id="product-subcategory"
             class="field-select"
-            [value]="subcategoryFilter()"
+            [value]="filters().subcategory"
             (change)="onSubcategoryChange($event)"
           >
             <option value="">Toutes</option>
@@ -100,7 +127,7 @@ type StatusFilterValue = '' | 'true' | 'false';
           <select
             id="product-brand"
             class="field-select"
-            [value]="brandFilter()"
+            [value]="filters().brand"
             (change)="onBrandChange($event)"
           >
             <option value="">Toutes</option>
@@ -115,7 +142,7 @@ type StatusFilterValue = '' | 'true' | 'false';
           <select
             id="product-status"
             class="field-select"
-            [value]="statusFilter()"
+            [value]="filters().status"
             (change)="onStatusChange($event)"
           >
             <option value="">Tous</option>
@@ -129,7 +156,7 @@ type StatusFilterValue = '' | 'true' | 'false';
           <select
             id="product-ordering"
             class="field-select"
-            [value]="ordering()"
+            [value]="filters().ordering"
             (change)="onOrderingChange($event)"
           >
             <option value="">Par défaut</option>
@@ -144,7 +171,11 @@ type StatusFilterValue = '' | 'true' | 'false';
       </section>
 
       @if (loading()) {
-        <div class="state-card" role="status">Chargement des produits…</div>
+        <!-- LE LOADER CIRCULAIRE ICI -->
+        <div class="state-card" role="status" aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <p class="state-title">Chargement des produits…</p>
+        </div>
       } @else if (loadError(); as errMsg) {
         <div class="state-card state-card--error" role="alert">{{ errMsg }}</div>
       } @else if (products().length === 0) {
@@ -458,10 +489,37 @@ type StatusFilterValue = '' | 'true' | 'false';
       text-align: center;
       color: var(--jd-muted);
       box-shadow: 0 6px 20px -12px rgba(10, 42, 102, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.65rem;
     }
 
     .state-card--error {
       color: #b91c1c;
+    }
+
+    .state-title {
+      margin: 0;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy);
+    }
+
+    /* LE STYLE DU LOADER CIRCULAIRE */
+    .spinner {
+      width: 26px;
+      height: 26px;
+      border: 3px solid #e2e8f0;
+      border-top-color: var(--jd-orange, #f97316);
+      border-radius: 999px;
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
     }
 
     .table-card {
@@ -785,12 +843,7 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   protected readonly page = signal<number>(1);
   protected readonly pageSize = signal<number>(10);
 
-  protected readonly search = signal<string>('');
-  protected readonly categoryFilter = signal<string>('');
-  protected readonly subcategoryFilter = signal<string>('');
-  protected readonly brandFilter = signal<string>('');
-  protected readonly statusFilter = signal<StatusFilterValue>('');
-  protected readonly ordering = signal<string>('');
+  protected readonly filters = signal<ProductsFilters>(INITIAL_FILTERS);
 
   protected readonly pendingDeactivate = signal<ProductListItem | null>(null);
   protected readonly togglingId = signal<number | string | null>(null);
@@ -801,9 +854,9 @@ export class ProductsListComponent implements OnInit, OnDestroy {
     this.searchInput$
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
       .subscribe((term) => {
-        this.search.set(term);
+        this.filters.update(f => ({ ...f, search: term }));
         this.page.set(1);
-        this.syncQueryAndLoad();
+        this.syncQuery();
       });
 
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
@@ -818,12 +871,14 @@ export class ProductsListComponent implements OnInit, OnDestroy {
       const parsedPage = Number.parseInt(params.get('page') ?? '1', 10);
       const qPage = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
-      this.search.set(qSearch);
-      this.categoryFilter.set(qCat);
-      this.subcategoryFilter.set(qSub);
-      this.brandFilter.set(qBrand);
-      this.statusFilter.set(qActive);
-      this.ordering.set(qOrder);
+      this.filters.set({
+        search: qSearch,
+        category: qCat,
+        subcategory: qSub,
+        brand: qBrand,
+        status: qActive,
+        ordering: qOrder,
+      });
       this.page.set(qPage);
 
       this.loadSubcategoriesForFilter(qCat);
@@ -861,39 +916,38 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   protected onCategoryChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     const nextCat = select.value;
-    this.categoryFilter.set(nextCat);
-    this.subcategoryFilter.set('');
+    this.filters.update(f => ({ ...f, category: nextCat, subcategory: '' }));
     this.page.set(1);
     this.loadSubcategoriesForFilter(nextCat);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected onSubcategoryChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
-    this.subcategoryFilter.set(select.value);
+    this.filters.update(f => ({ ...f, subcategory: select.value }));
     this.page.set(1);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected onBrandChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
-    this.brandFilter.set(select.value);
+    this.filters.update(f => ({ ...f, brand: select.value }));
     this.page.set(1);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected onStatusChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
-    this.statusFilter.set(select.value as StatusFilterValue);
+    this.filters.update(f => ({ ...f, status: select.value as StatusFilterValue }));
     this.page.set(1);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected onOrderingChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
-    this.ordering.set(select.value);
+    this.filters.update(f => ({ ...f, ordering: select.value }));
     this.page.set(1);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected goToPage(nextPage: number): void {
@@ -901,7 +955,7 @@ export class ProductsListComponent implements OnInit, OnDestroy {
       return;
     }
     this.page.set(nextPage);
-    this.syncQueryAndLoad();
+    this.syncQuery();
   }
 
   protected resolveBrandName(product: ProductListItem): string {
@@ -1033,14 +1087,15 @@ export class ProductsListComponent implements OnInit, OnDestroy {
     });
   }
 
-  private syncQueryAndLoad(): void {
+  private syncQuery(): void {
+    const f = this.filters();
     const queryParams: Record<string, string | number | null> = {
-      search: this.search() || null,
-      category: this.categoryFilter() || null,
-      subcategory: this.subcategoryFilter() || null,
-      brand: this.brandFilter() || null,
-      is_active: this.statusFilter() || null,
-      ordering: this.ordering() || null,
+      search: f.search || null,
+      category: f.category || null,
+      subcategory: f.subcategory || null,
+      brand: f.brand || null,
+      is_active: f.status || null,
+      ordering: f.ordering || null,
       page: this.page() > 1 ? this.page() : null,
     };
 
@@ -1049,18 +1104,17 @@ export class ProductsListComponent implements OnInit, OnDestroy {
       queryParams,
       queryParamsHandling: 'merge',
     });
-
-    this.reloadCurrent();
   }
 
   private reloadCurrent(): void {
+    const f = this.filters();
     this.loadProducts({
-      search: this.search(),
-      category: this.categoryFilter(),
-      subcategory: this.subcategoryFilter(),
-      brand: this.brandFilter(),
-      is_active: this.statusFilter(),
-      ordering: this.ordering(),
+      search: f.search,
+      category: f.category,
+      subcategory: f.subcategory,
+      brand: f.brand,
+      is_active: f.status,
+      ordering: f.ordering,
       page: this.page(),
       page_size: this.pageSize(),
     });

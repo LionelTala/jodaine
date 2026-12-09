@@ -1,13 +1,22 @@
-import { Component, HostListener, computed, effect, inject, input, output, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  HostListener,
+  computed,
+  effect,
+  inject,
+  input,
+  output,
+  signal,
+} from '@angular/core';
+import { FormsModule } from '@angular/forms'; // <-- AJOUT ICI
 
 import {
   CASH_EXPENSE_CATEGORY_OPTIONS,
-  CASH_PAYMENT_METHOD_OPTIONS,
   CashApiService,
   CashDirection,
   CashExpenseCategory,
   CashMovement,
-  CashPaymentMethod,
 } from '../../core/cash/cash.api';
 import { ApiError } from '../../core/orders/orders.api';
 import { ToastService } from '../../core/toast/toast';
@@ -39,6 +48,8 @@ function normalizeDecimalAmountInput(raw: string): string | null {
 
 @Component({
   selector: 'app-cash-movement-form',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [FormsModule], // <-- AJOUT ICI
   template: `
     <div
       class="cash-form-backdrop"
@@ -104,27 +115,6 @@ function normalizeDecimalAmountInput(raw: string): string | null {
             }
           </div>
 
-          <div class="jd-field">
-            <label class="jd-label" for="cm-method">
-              Moyen de paiement <span class="req">*</span>
-            </label>
-            <select
-              id="cm-method"
-              class="jd-control"
-              [class.jd-control--invalid]="!!methodError()"
-              [value]="paymentMethod()"
-              (change)="onMethodChange($event)"
-              [disabled]="submitting()"
-            >
-              @for (m of paymentMethods; track m.value) {
-                <option [value]="m.value">{{ m.label }}</option>
-              }
-            </select>
-            @if (methodError(); as err) {
-              <span class="jd-field-error">{{ err }}</span>
-            }
-          </div>
-
           @if (isExpense()) {
             <div class="jd-field">
               <label class="jd-label" for="cm-category">
@@ -163,11 +153,7 @@ function normalizeDecimalAmountInput(raw: string): string | null {
           <div class="jd-field jd-field--span2">
             <label class="jd-label" for="cm-description">
               {{ isExpense() ? 'Description' : 'Motif' }}
-              @if (isExpense()) {
-                <span class="req">*</span>
-              } @else {
-                <span class="opt">(facultatif)</span>
-              }
+              <span class="opt">(facultatif)</span>
             </label>
             <input
               id="cm-description"
@@ -247,17 +233,17 @@ function normalizeDecimalAmountInput(raw: string): string | null {
   `,
   styles: [`
     .cash-form-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(15, 23, 42, 0.65);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
 
     .jd-form-panel {
       width: min(100%, 40rem);
@@ -492,12 +478,10 @@ export class CashMovementFormComponent {
   readonly created = output<CashMovement>();
   readonly close = output<void>();
 
-  protected readonly paymentMethods = CASH_PAYMENT_METHOD_OPTIONS;
   protected readonly expenseCategories = CASH_EXPENSE_CATEGORY_OPTIONS;
   protected readonly isExpense = computed<boolean>(() => this.direction() === 'OUT');
 
   protected readonly amount = signal<string>('');
-  protected readonly paymentMethod = signal<CashPaymentMethod>('CASH');
   protected readonly expenseCategory = signal<CashExpenseCategory>('TRANSPORT');
   protected readonly date = signal<string>(todayDateInputValue());
   protected readonly description = signal<string>('');
@@ -506,7 +490,6 @@ export class CashMovementFormComponent {
   protected readonly submitting = signal<boolean>(false);
   protected readonly globalError = signal<string | null>(null);
   protected readonly amountError = signal<string | null>(null);
-  protected readonly methodError = signal<string | null>(null);
   protected readonly categoryError = signal<string | null>(null);
   protected readonly descriptionError = signal<string | null>(null);
   protected readonly attachmentError = signal<string | null>(null);
@@ -533,7 +516,6 @@ export class CashMovementFormComponent {
 
   private resetFormState(): void {
     this.amount.set('');
-    this.paymentMethod.set('CASH');
     this.expenseCategory.set('TRANSPORT');
     this.date.set(todayDateInputValue());
     this.description.set('');
@@ -544,7 +526,6 @@ export class CashMovementFormComponent {
   private clearErrors(): void {
     this.globalError.set(null);
     this.amountError.set(null);
-    this.methodError.set(null);
     this.categoryError.set(null);
     this.descriptionError.set(null);
     this.attachmentError.set(null);
@@ -554,11 +535,6 @@ export class CashMovementFormComponent {
     this.amount.set((event.target as HTMLInputElement).value);
     this.amountError.set(null);
     this.globalError.set(null);
-  }
-
-  protected onMethodChange(event: Event): void {
-    this.paymentMethod.set((event.target as HTMLSelectElement).value as CashPaymentMethod);
-    this.methodError.set(null);
   }
 
   protected onCategoryChange(event: Event): void {
@@ -624,6 +600,12 @@ export class CashMovementFormComponent {
   }
 
   protected onSubmit(): void {
+    // Pour vérifier que la fonction est bien appelée (tu peux l'enlever après)
+    console.log('[FORM] onSubmit appelé avec :', {
+      amount: this.amount(),
+      isExpense: this.isExpense()
+    });
+
     if (this.submitting()) return;
     this.clearErrors();
 
@@ -632,16 +614,6 @@ export class CashMovementFormComponent {
 
     if (!normalizedAmount) {
       this.amountError.set('Saisissez un montant valide supérieur à 0.');
-      hasClientError = true;
-    }
-
-    if (!this.paymentMethod()) {
-      this.methodError.set('Sélectionnez un moyen de paiement.');
-      hasClientError = true;
-    }
-
-    if (this.isExpense() && !this.description().trim()) {
-      this.descriptionError.set('La description est obligatoire pour une dépense.');
       hasClientError = true;
     }
 
@@ -656,9 +628,8 @@ export class CashMovementFormComponent {
       this.cashApi
         .createCashOut({
           amount: normalizedAmount,
-          payment_method: this.paymentMethod(),
           expense_category: this.expenseCategory(),
-          description: this.description().trim(),
+          description: this.description().trim() || undefined,
           date: this.date() || undefined,
           attachment: this.attachment(),
         })
@@ -674,7 +645,6 @@ export class CashMovementFormComponent {
       this.cashApi
         .createCashIn({
           amount: normalizedAmount,
-          payment_method: this.paymentMethod(),
           description: this.description().trim() || undefined,
           date: this.date() || undefined,
           attachment: this.attachment(),
@@ -696,12 +666,6 @@ export class CashMovementFormComponent {
 
     if (Array.isArray(fieldErrors['amount']) && fieldErrors['amount'].length > 0) {
       this.amountError.set(fieldErrors['amount'].join(' '));
-    }
-    if (
-      Array.isArray(fieldErrors['payment_method']) &&
-      fieldErrors['payment_method'].length > 0
-    ) {
-      this.methodError.set(fieldErrors['payment_method'].join(' '));
     }
     if (
       Array.isArray(fieldErrors['expense_category']) &&

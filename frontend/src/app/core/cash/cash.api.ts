@@ -83,7 +83,6 @@ export interface CashSummary {
 
 export interface CreateCashInPayload {
   amount: string;
-  payment_method: CashPaymentMethod;
   description?: string;
   date?: string;
   attachment?: File | null;
@@ -91,9 +90,8 @@ export interface CreateCashInPayload {
 
 export interface CreateCashOutPayload {
   amount: string;
-  payment_method: CashPaymentMethod;
   expense_category: CashExpenseCategory;
-  description: string;
+  description?: string;
   date?: string;
   attachment?: File | null;
 }
@@ -230,7 +228,6 @@ export class CashApiService {
     if (payload.attachment) {
       const fd = new FormData();
       fd.append('amount', payload.amount);
-      fd.append('payment_method', payload.payment_method);
       if (payload.description !== undefined && payload.description.trim() !== '') {
         fd.append('description', payload.description.trim());
       }
@@ -243,7 +240,6 @@ export class CashApiService {
 
     const body: Record<string, string> = {
       amount: payload.amount,
-      payment_method: payload.payment_method,
     };
     if (payload.description !== undefined && payload.description.trim() !== '') {
       body['description'] = payload.description.trim();
@@ -258,9 +254,10 @@ export class CashApiService {
     if (payload.attachment) {
       const fd = new FormData();
       fd.append('amount', payload.amount);
-      fd.append('payment_method', payload.payment_method);
       fd.append('expense_category', payload.expense_category);
-      fd.append('description', payload.description.trim());
+      if (payload.description !== undefined && payload.description.trim() !== '') {
+        fd.append('description', payload.description.trim());
+      }
       if (payload.date) {
         fd.append('date', payload.date);
       }
@@ -270,10 +267,11 @@ export class CashApiService {
 
     const body: Record<string, string> = {
       amount: payload.amount,
-      payment_method: payload.payment_method,
       expense_category: payload.expense_category,
-      description: payload.description.trim(),
     };
+    if (payload.description !== undefined && payload.description.trim() !== '') {
+      body['description'] = payload.description.trim();
+    }
     if (payload.date) {
       body['date'] = payload.date;
     }

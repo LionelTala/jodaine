@@ -1,4 +1,12 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnDestroy, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, Subscription } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
@@ -44,8 +52,25 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
   return cleanFrac ? `${sign}${grouped},${cleanFrac}` : `${sign}${grouped}`;
 }
 
+interface OrdersFilters {
+  searchTerm: string;
+  selectedCustomerId: number | null;
+  dateFrom: string;
+  dateTo: string;
+  ordering: OrderOrdering;
+}
+
+const INITIAL_FILTERS: OrdersFilters = {
+  searchTerm: '',
+  selectedCustomerId: null,
+  dateFrom: '',
+  dateTo: '',
+  ordering: '-created_at',
+};
+
 @Component({
   selector: 'app-orders-list',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, PageHeaderComponent],
   template: `
     <section class="orders-page">
@@ -69,7 +94,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               type="search"
               class="input"
               placeholder="Référence (CMD-...), nom ou téléphone du client..."
-              [value]="searchTerm()"
+              [value]="filters().searchTerm"
               (input)="onSearchInput($event)"
             />
           </div>
@@ -79,7 +104,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
             <select
               id="order-customer"
               class="select"
-              [value]="selectedCustomerId() ?? ''"
+              [value]="filters().selectedCustomerId ?? ''"
               (change)="onCustomerChange($event)"
             >
               <option value="">Tous les clients</option>
@@ -95,7 +120,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               id="order-date-from"
               type="date"
               class="input"
-              [value]="dateFrom()"
+              [value]="filters().dateFrom"
               (change)="onDateFromChange($event)"
             />
           </div>
@@ -106,7 +131,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               id="order-date-to"
               type="date"
               class="input"
-              [value]="dateTo()"
+              [value]="filters().dateTo"
               (change)="onDateToChange($event)"
             />
           </div>
@@ -116,7 +141,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
             <select
               id="order-ordering"
               class="select"
-              [value]="ordering()"
+              [value]="filters().ordering"
               (change)="onOrderingChange($event)"
             >
               <option value="-created_at">Plus récentes</option>
@@ -212,7 +237,6 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                     {{ formatAmount(order.total_paid) }} FCFA
                   </td>
                   <td>
-                    <!-- Statut du paiement -->
                     @if (order.payment_status === 'REFUNDED') {
                       <span class="badge badge--refunded">Remboursé</span>
                     } @else {
@@ -220,7 +244,6 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                     }
                   </td>
                   <td>
-                    <!-- Statut de la commande -->
                     @if (order.status === 'CANCELLED') {
                       <span class="badge badge--cancelled">Annulée</span>
                     } @else {
@@ -249,7 +272,6 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                   <div class="order-card__date">{{ formatDate(order.created_at) }}</div>
                 </div>
                 <div class="order-card__badges">
-                  <!-- Statuts Mobile -->
                   @if (order.payment_status === 'REFUNDED') {
                     <span class="badge badge--refunded">Remboursé</span>
                   } @else {
@@ -532,7 +554,6 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       white-space: nowrap;
     }
 
-    /* Styles ajoutés pour les statuts dynamiques */
     .badge--paid {
       background: #dcfce7;
       color: #166534;
@@ -758,6 +779,9 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     this.auth.hasPermission('orders.create'),
   );
 
+  // Signal unifié pour les filtres (Optimisation)
+  protected readonly filters = signal<OrdersFilters>(INITIAL_FILTERS);
+
   protected readonly orders = signal<OrderItem[]>([]);
   protected readonly customersOptions = signal<CustomerItem[]>([]);
   protected readonly totalCount = signal<number>(0);
@@ -766,31 +790,27 @@ export class OrdersListComponent implements OnInit, OnDestroy {
   protected readonly loading = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
 
-  protected readonly searchTerm = signal<string>('');
-  protected readonly selectedCustomerId = signal<number | null>(null);
-  protected readonly dateFrom = signal<string>('');
-  protected readonly dateTo = signal<string>('');
-  protected readonly ordering = signal<OrderOrdering>('-created_at');
-
   protected readonly totalPages = computed<number>(() => {
     const size = Math.max(1, this.pageSize());
     return Math.max(1, Math.ceil(this.totalCount() / size));
   });
 
-  protected readonly hasActiveFilters = computed<boolean>(
-    () =>
-      Boolean(this.searchTerm().trim()) ||
-      this.selectedCustomerId() !== null ||
-      Boolean(this.dateFrom().trim()) ||
-      Boolean(this.dateTo().trim()),
-  );
+  protected readonly hasActiveFilters = computed<boolean>(() => {
+    const f = this.filters();
+    return (
+      Boolean(f.searchTerm.trim()) ||
+      f.selectedCustomerId !== null ||
+      Boolean(f.dateFrom.trim()) ||
+      Boolean(f.dateTo.trim())
+    );
+  });
 
   ngOnInit(): void {
     this.loadCustomerFilterOptions();
 
     this.subscriptions.add(
       this.searchInput$.pipe(debounceTime(300)).subscribe((value) => {
-        this.searchTerm.set(value);
+        this.filters.update(f => ({ ...f, searchTerm: value }));
         this.updateQueryParams({ search: value.trim() || null, page: 1 });
       }),
     );
@@ -807,13 +827,13 @@ export class OrdersListComponent implements OnInit, OnDestroy {
         const parsedPage = Number.parseInt(params.get('page') ?? '1', 10);
         const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
 
-        this.searchTerm.set(rawSearch);
-        this.selectedCustomerId.set(customerId);
-        this.dateFrom.set(rawFrom);
-        this.dateTo.set(rawTo);
-        this.ordering.set(
-          ALLOWED_ORDERINGS.has(rawOrdering) ? rawOrdering : '-created_at',
-        );
+        this.filters.set({
+          searchTerm: rawSearch,
+          selectedCustomerId: customerId,
+          dateFrom: rawFrom,
+          dateTo: rawTo,
+          ordering: ALLOWED_ORDERINGS.has(rawOrdering) ? rawOrdering : '-created_at',
+        });
         this.currentPage.set(page);
 
         this.fetchOrders();
@@ -841,21 +861,22 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     const target = event.target as HTMLSelectElement;
     const parsed = Number.parseInt(target.value, 10);
     const value = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-    this.selectedCustomerId.set(value);
+    
+    this.filters.update(f => ({ ...f, selectedCustomerId: value }));
     this.updateQueryParams({ customer: value, page: 1 });
   }
 
   protected onDateFromChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     const value = (target.value || '').trim();
-    this.dateFrom.set(value);
+    this.filters.update(f => ({ ...f, dateFrom: value }));
     this.updateQueryParams({ date_from: value || null, page: 1 });
   }
 
   protected onDateToChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     const value = (target.value || '').trim();
-    this.dateTo.set(value);
+    this.filters.update(f => ({ ...f, dateTo: value }));
     this.updateQueryParams({ date_to: value || null, page: 1 });
   }
 
@@ -863,7 +884,7 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     const target = event.target as HTMLSelectElement;
     const value = (target.value || '-created_at') as OrderOrdering;
     const valid = ALLOWED_ORDERINGS.has(value) ? value : '-created_at';
-    this.ordering.set(valid);
+    this.filters.update(f => ({ ...f, ordering: valid }));
     this.updateQueryParams({
       ordering: valid === '-created_at' ? null : valid,
       page: 1,
@@ -871,11 +892,7 @@ export class OrdersListComponent implements OnInit, OnDestroy {
   }
 
   protected resetFilters(): void {
-    this.searchTerm.set('');
-    this.selectedCustomerId.set(null);
-    this.dateFrom.set('');
-    this.dateTo.set('');
-    this.ordering.set('-created_at');
+    this.filters.set(INITIAL_FILTERS);
     this.updateQueryParams({
       search: null,
       customer: null,
@@ -916,12 +933,13 @@ export class OrdersListComponent implements OnInit, OnDestroy {
   }
 
   private fetchOrders(): void {
+    const f = this.filters();
     const query: OrderListParams = {
-      search: this.searchTerm(),
-      customer: this.selectedCustomerId(),
-      date_from: this.dateFrom(),
-      date_to: this.dateTo(),
-      ordering: this.ordering(),
+      search: f.searchTerm,
+      customer: f.selectedCustomerId,
+      date_from: f.dateFrom,
+      date_to: f.dateTo,
+      ordering: f.ordering,
       page: this.currentPage(),
       page_size: this.pageSize(),
     };
