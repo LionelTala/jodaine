@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="fr" data-beasties-container>
+<head>
+  <meta charset="utf-8">
+  <title>Jodaine Africa</title>
+  <base href="/">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/x-icon" href="favicon.ico">
+  
+  <!-- Styles du loader de démarrage -->
+  <style>
+    .app-preloader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background-color: #F4F7FC; /* --jd-bg */
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    
+    .app-preloader-spinner {
+      width: 40px;
+      height: 40px;
+      border: 4px solid #e2e8f0;
+      border-top-color: #f97316; /* --jd-orange */
+      border-radius: 50%;
+      animation: app-spin 0.8s linear infinite;
+      margin-bottom: 16px;
+    }
+
+    .app-preloader-text {
+      color: #0a2a66; /* --jd-navy */
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    @keyframes app-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+<link rel="stylesheet" href="styles-5INURTSO.css"></head>
+<body>
+  <app-root></app-root>
+
+  <!-- Loader statique -->
+  <div class="app-preloader" id="app-preloader">
+    <div class="app-preloader-spinner"></div>
+    <p class="app-preloader-text">Chargement de Jodaine Africa…</p>
+  </div>
+
+  <!-- Script pour retirer le loader dès qu'Angular a injecté du contenu -->
+  <script>
+    (function() {
+      const observer = new MutationObserver(function(mutations) {
+        const appRoot = document.querySelector('app-root');
+        const preloader = document.getElementById('app-preloader');
+        
+        // Si <app-root> contient quelque chose et que le loader existe encore
+        if (appRoot && appRoot.innerHTML.trim() !== '' && preloader) {
+          preloader.remove();
+          observer.disconnect();
+        }
+      });
+      
+      // On surveille les changements dans le DOM
+      observer.observe(document.body, { childList: true, subtree: true });
+
+      // Sécurité : on retire le loader de force après 15 secondes 
+      // au cas où Angular aurait planté
+      setTimeout(function() {
+        const preloader = document.getElementById('app-preloader');
+        if (preloader) {
+          preloader.remove();
+        }
+      }, 15000);
+    })();
+  </script>
+<link rel="modulepreload" href="chunk-32EXGKC2.js"><link rel="modulepreload" href="chunk-3T2HPLWC.js"><link rel="modulepreload" href="chunk-FDH4NR6E.js"><link rel="modulepreload" href="chunk-CMEQ2HGZ.js"><link rel="modulepreload" href="chunk-DKWPSLLW.js"><script src="main-K3KFHGH3.js" type="module"></script></body>
+</html>
