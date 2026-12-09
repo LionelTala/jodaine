@@ -200,9 +200,15 @@ export class CashApiService {
     return httpParams;
   }
 
-  getSummary(): Observable<CashSummary> {
-    return this.api.get<CashSummary>('cash/summary/');
+  // --- MODIFICATION ICI ---
+  // Accepte maintenant les dates pour calculer le solde sur la période
+  getSummary(query: CashMovementsQuery = {}): Observable<CashSummary> {
+    return this.api.get<CashSummary>(
+      'cash/summary/',
+      this.buildFilterParams(query)
+    );
   }
+  // ------------------------
 
   listMovements(query: CashMovementsQuery = {}): Observable<CashPaginatedResponse> {
     return this.api.get<CashPaginatedResponse>(
@@ -292,10 +298,11 @@ export class CashApiService {
     }
     return `http://localhost:8000/api/v1/${cleanRel}`;
   }
-
+ 
   getAttachmentUrl(id: number): string {
     return this.resolveApiEndpoint(`cash/movements/${id}/attachment/`);
   }
+  
 
   downloadReportPdf(query: CashMovementsQuery = {}): Observable<Blob> {
     const params = this.buildHttpParams({

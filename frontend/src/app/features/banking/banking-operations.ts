@@ -1,4 +1,12 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnDestroy, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, Subscription, debounceTime } from 'rxjs';
 
@@ -18,8 +26,71 @@ import { BankingAttachmentViewerComponent } from './banking-attachment-viewer';
 import { BankingCancelModalComponent } from './banking-cancel-modal';
 import { BankingOperationFormComponent } from './banking-operation-form';
 
+// --- NOUVEAU : GESTION DES DATES ---
+export type DatePreset = 
+  | 'today' 
+  | 'yesterday' 
+  | 'this_week' 
+  | 'this_month' 
+  | 'last_month' 
+  | 'this_year' 
+  | 'all' 
+  | 'custom';
+
+function getTodayStr(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const localDate = new Date(now.getTime() - offset * 60 * 1000);
+  return localDate.toISOString().split('T')[0];
+}
+
+function computeDateRange(preset: DatePreset): { from: string; to: string } {
+  const todayStr = getTodayStr();
+  const today = new Date(todayStr);
+
+  if (preset === 'all') return { from: '', to: '' };
+  if (preset === 'today') return { from: todayStr, to: todayStr };
+
+  if (preset === 'yesterday') {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const str = yesterday.toISOString().split('T')[0];
+    return { from: str, to: str };
+  }
+
+  if (preset === 'this_week') {
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1); 
+    const monday = new Date(today.setDate(diff));
+    return { from: monday.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'last_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { 
+      from: firstDay.toISOString().split('T')[0], 
+      to: lastDay.toISOString().split('T')[0] 
+    };
+  }
+
+  if (preset === 'this_year') {
+    const firstDay = new Date(today.getFullYear(), 0, 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  return { from: todayStr, to: todayStr };
+}
+// --- FIN NOUVEAU ---
+
 @Component({
   selector: 'app-banking-operations',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     RouterLink,
     PageHeaderComponent,
@@ -99,6 +170,51 @@ import { BankingOperationFormComponent } from './banking-operation-form';
 
       <section class="jd-filters-card" aria-label="Filtres des opérations bancaires">
         <div class="jd-filters-grid">
+          <!-- NOUVEAU : SÉLECTEUR DE PÉRIODE -->
+          <div class="jd-field jd-field--span2">
+            <label class="jd-label" for="bf-preset">Période</label>
+            <select
+              id="bf-preset"
+              class="jd-control"
+              [value]="datePreset()"
+              (change)="onPresetChange($any($event.target).value)"
+            >
+              <option value="today">Aujourd'hui</option>
+              <option value="yesterday">Hier</option>
+              <option value="this_week">Cette semaine</option>
+              <option value="this_month">Ce mois</option>
+              <option value="last_month">Mois précédent</option>
+              <option value="this_year">Cette année</option>
+              <option value="all">Toutes les périodes</option>
+              <option value="custom">Personnalisé</option>
+            </select>
+          </div>
+
+          <!-- DATES PERSONNALISÉES -->
+          @if (datePreset() === 'custom') {
+            <div class="jd-field">
+              <label class="jd-label" for="bf-from">Date de début</label>
+              <input
+                id="bf-from"
+                type="date"
+                class="jd-control"
+                [value]="dateFrom()"
+                (change)="onDateChange('from', $any($event.target).value)"
+              />
+            </div>
+
+            <div class="jd-field">
+              <label class="jd-label" for="bf-to">Date de fin</label>
+              <input
+                id="bf-to"
+                type="date"
+                class="jd-control"
+                [value]="dateTo()"
+                (change)="onDateChange('to', $any($event.target).value)"
+              />
+            </div>
+          }
+
           <div class="jd-field">
             <label class="jd-label" for="bf-dir">Type</label>
             <select
@@ -125,28 +241,6 @@ import { BankingOperationFormComponent } from './banking-operation-form';
               <option value="false">Non annulées</option>
               <option value="true">Annulées</option>
             </select>
-          </div>
-
-          <div class="jd-field">
-            <label class="jd-label" for="bf-from">Date de début</label>
-            <input
-              id="bf-from"
-              type="date"
-              class="jd-control"
-              [value]="dateFrom()"
-              (change)="onFilterChange('date_from', $any($event.target).value)"
-            />
-          </div>
-
-          <div class="jd-field">
-            <label class="jd-label" for="bf-to">Date de fin</label>
-            <input
-              id="bf-to"
-              type="date"
-              class="jd-control"
-              [value]="dateTo()"
-              (change)="onFilterChange('date_to', $any($event.target).value)"
-            />
           </div>
 
           <div class="jd-field">
@@ -847,10 +941,14 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   protected readonly errorMsg = signal<string | null>(null);
   protected readonly stepNotice = signal<string | null>(null);
 
+  // --- NOUVEAUX SIGNAUX DE DATES ---
+  protected readonly datePreset = signal<DatePreset>('today');
+  protected readonly dateFrom = signal<string>(getTodayStr());
+  protected readonly dateTo = signal<string>(getTodayStr());
+  // ---------------------------------
+
   protected readonly direction = signal<'' | BankTransactionDirection>('');
   protected readonly cancelled = signal<'' | 'true' | 'false'>('');
-  protected readonly dateFrom = signal<string>('');
-  protected readonly dateTo = signal<string>('');
   protected readonly createdBy = signal<string>('');
   protected readonly ordering = signal<BankOrderingField>('-created_at');
   protected readonly search = signal<string>('');
@@ -877,8 +975,20 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
         cancRaw === 'true' || cancRaw === 'false' ? cancRaw : '',
       );
 
-      this.dateFrom.set(qp.get('date_from') ?? '');
-      this.dateTo.set(qp.get('date_to') ?? '');
+      // --- LOGIQUE DES DATES ---
+      const preset = (qp.get('preset') ?? 'today') as DatePreset;
+      this.datePreset.set(preset);
+
+      if (preset === 'custom') {
+        this.dateFrom.set(qp.get('date_from') ?? getTodayStr());
+        this.dateTo.set(qp.get('date_to') ?? getTodayStr());
+      } else {
+        const { from, to } = computeDateRange(preset);
+        this.dateFrom.set(from);
+        this.dateTo.set(to);
+      }
+      // -------------------------
+
       this.createdBy.set(qp.get('created_by') ?? '');
 
       const ordRaw = qp.get('ordering') as BankOrderingField | null;
@@ -916,6 +1026,37 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
     this.searchSub?.unsubscribe();
     this.querySub?.unsubscribe();
   }
+
+  // --- NOUVELLES MÉTHODES DE GESTION DES DATES ---
+  protected onPresetChange(val: string): void {
+    const preset = val as DatePreset;
+    this.datePreset.set(preset);
+    
+    if (preset !== 'custom') {
+      const { from, to } = computeDateRange(preset);
+      this.dateFrom.set(from);
+      this.dateTo.set(to);
+    }
+    
+    this.syncUrl({ 
+      preset: preset !== 'today' ? preset : null, 
+      date_from: this.dateFrom() || null, 
+      date_to: this.dateTo() || null,
+      page: 1 
+    });
+  }
+
+  protected onDateChange(type: 'from' | 'to', val: string): void {
+    if (type === 'from') this.dateFrom.set(val);
+    else this.dateTo.set(val);
+    
+    this.syncUrl({ 
+      date_from: this.dateFrom() || null, 
+      date_to: this.dateTo() || null,
+      page: 1 
+    });
+  }
+  // ------------------------------------------------
 
   protected attachmentUrl(id: number): string {
     return this.bankingApi.getAttachmentUrl(id);
@@ -973,8 +1114,6 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   ): void {
     if (key === 'direction') this.direction.set(value as '' | BankTransactionDirection);
     if (key === 'cancelled') this.cancelled.set(value as '' | 'true' | 'false');
-    if (key === 'date_from') this.dateFrom.set(value);
-    if (key === 'date_to') this.dateTo.set(value);
     if (key === 'created_by') this.createdBy.set(value);
     if (key === 'ordering') {
       this.ordering.set((value as BankOrderingField) || '-created_at');
@@ -993,16 +1132,22 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   protected resetFilters(): void {
     this.direction.set('');
     this.cancelled.set('');
-    this.dateFrom.set('');
-    this.dateTo.set('');
     this.createdBy.set('');
     this.ordering.set('-created_at');
     this.search.set('');
+    
+    // Reset des dates à "Aujourd'hui"
+    this.datePreset.set('today');
+    const { from, to } = computeDateRange('today');
+    this.dateFrom.set(from);
+    this.dateTo.set(to);
+
     this.router.navigate([], {
       relativeTo: this.route,
       queryParams: {
         direction: null,
         cancelled: null,
+        preset: null,
         date_from: null,
         date_to: null,
         created_by: null,

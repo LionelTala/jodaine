@@ -181,8 +181,12 @@ export class BankingApiService {
     return this.api.patch<BankAccount>('banking/account/', payload);
   }
 
-  getSummary(): Observable<BankSummary> {
-    return this.api.get<BankSummary>('banking/summary/');
+    // Remplacer l'ancien getSummary par celui-ci :
+  getSummary(query: BankTransactionsQuery = {}): Observable<BankSummary> {
+    return this.api.get<BankSummary>(
+      'banking/summary/',
+      this.buildFilterParams(query)
+    );
   }
 
   listTransactions(

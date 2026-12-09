@@ -1,4 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
@@ -6,13 +13,74 @@ import {
   CASH_EXPENSE_CATEGORY_OPTIONS,
   CASH_PAYMENT_METHOD_OPTIONS,
   CashMovement,
-  CashSummary,
   CashApiService,
   formatCashDateTime,
   formatCashDecimal,
 } from '../../core/cash/cash.api';
 import { ApiError } from '../../core/orders/orders.api';
 import { PageHeaderComponent } from '../../shared/page-header';
+
+// --- GESTION DES DATES ---
+export type DatePreset = 
+  | 'today' 
+  | 'yesterday' 
+  | 'this_week' 
+  | 'this_month' 
+  | 'last_month' 
+  | 'this_year' 
+  | 'all' 
+  | 'custom';
+
+function getTodayStr(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const localDate = new Date(now.getTime() - offset * 60 * 1000);
+  return localDate.toISOString().split('T')[0];
+}
+
+function computeDateRange(preset: DatePreset): { from: string; to: string } {
+  const todayStr = getTodayStr();
+  const today = new Date(todayStr);
+
+  if (preset === 'all') return { from: '', to: '' };
+  if (preset === 'today') return { from: todayStr, to: todayStr };
+
+  if (preset === 'yesterday') {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const str = yesterday.toISOString().split('T')[0];
+    return { from: str, to: str };
+  }
+
+  if (preset === 'this_week') {
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1); 
+    const monday = new Date(today.setDate(diff));
+    return { from: monday.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'last_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { 
+      from: firstDay.toISOString().split('T')[0], 
+      to: lastDay.toISOString().split('T')[0] 
+    };
+  }
+
+  if (preset === 'this_year') {
+    const firstDay = new Date(today.getFullYear(), 0, 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  return { from: todayStr, to: todayStr };
+}
+// --- FIN GESTION DES DATES ---
 
 function parseDecimalToScaled(raw: string | number | null | undefined, scale = 2): bigint {
   if (raw === null || raw === undefined) return 0n;
@@ -40,6 +108,7 @@ function formatScaled(scaled: bigint, scale = 2): string {
 
 @Component({
   selector: 'app-cash-dashboard',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, PageHeaderComponent],
   template: `
     <section class="jd-cash-page">
@@ -70,6 +139,51 @@ function formatScaled(scaled: bigint, scale = 2): string {
         </div>
       </app-page-header>
 
+      <!-- SÉLECTEUR DE PÉRIODE -->
+      <section class="jd-filters-bar" aria-label="Filtre de période">
+        <div class="jd-field jd-field--period">
+          <label class="jd-label" for="dash-preset">Période d'affichage</label>
+          <select
+            id="dash-preset"
+            class="jd-control"
+            [value]="datePreset()"
+            (change)="onPresetChange($event)"
+          >
+            <option value="today">Aujourd'hui</option>
+            <option value="yesterday">Hier</option>
+            <option value="this_week">Cette semaine</option>
+            <option value="this_month">Ce mois</option>
+            <option value="last_month">Mois précédent</option>
+            <option value="this_year">Cette année</option>
+            <option value="all">Toutes les périodes</option>
+            <option value="custom">Personnalisé</option>
+          </select>
+        </div>
+
+        @if (datePreset() === 'custom') {
+          <div class="jd-field">
+            <label class="jd-label" for="dash-from">Du</label>
+            <input
+              id="dash-from"
+              type="date"
+              class="jd-control"
+              [value]="dateFrom()"
+              (change)="onDateChange('from', $event)"
+            />
+          </div>
+          <div class="jd-field">
+            <label class="jd-label" for="dash-to">Au</label>
+            <input
+              id="dash-to"
+              type="date"
+              class="jd-control"
+              [value]="dateTo()"
+              (change)="onDateChange('to', $event)"
+            />
+          </div>
+        }
+      </section>
+
       @if (loading()) {
         <div class="jd-state-box" role="status" aria-live="polite">
           <div class="jd-spinner" aria-hidden="true"></div>
@@ -85,8 +199,9 @@ function formatScaled(scaled: bigint, scale = 2): string {
         </div>
       } @else {
         <div class="jd-kpi-grid">
+          <!-- CARTE 1 : SOLDE (calculé par Angular sur la période sélectionnée) -->
           <article class="jd-kpi jd-kpi--featured">
-            <span class="jd-kpi__label">Solde global</span>
+            <span class="jd-kpi__label">Solde de la période</span>
             <strong class="jd-kpi__value">{{ formatAmount(summary()?.balance) }} FCFA</strong>
             <span class="jd-kpi__meta">Entrées − sorties (contre-opérations incluses)</span>
           </article>
@@ -155,7 +270,7 @@ function formatScaled(scaled: bigint, scale = 2): string {
           </div>
 
           @if (recentMovements().length === 0) {
-            <p class="jd-empty">Aucune opération enregistrée pour le moment.</p>
+            <p class="jd-empty">Aucune opération enregistrée sur cette période.</p>
           } @else {
             <div class="jd-table-wrap">
               <table class="jd-table">
@@ -268,6 +383,45 @@ function formatScaled(scaled: bigint, scale = 2): string {
     .jd-btn-secondary:hover {
       border-color: #1d4ed8;
       background: #eff6ff;
+    }
+
+    .jd-filters-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.85rem 1rem;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 0.9rem 1.15rem;
+      box-shadow: 0 1px 3px rgba(10, 42, 102, 0.04);
+    }
+
+    .jd-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      min-width: 0;
+    }
+
+    .jd-field--period {
+      min-width: 15rem;
+    }
+
+    .jd-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .jd-control {
+      box-sizing: border-box;
+      padding: 0.48rem 0.65rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
     }
 
     .jd-kpi-grid {
@@ -571,8 +725,16 @@ export class CashDashboardComponent implements OnInit {
     this.auth.hasPermission('cash.manage'),
   );
 
-  protected readonly summary = signal<CashSummary | null>(null);
+  protected readonly datePreset = signal<DatePreset>('today');
+  protected readonly dateFrom = signal<string>(getTodayStr());
+  protected readonly dateTo = signal<string>(getTodayStr());
+
+  // On calcule le résumé nous-mêmes à partir des mouvements de la période
+  protected readonly summary = signal<{ total_in: string, total_out: string, balance: string, count_in: number, count_out: number } | null>(null);
+  
+  // On garde tous les mouvements (jusqu'à 100) pour les graphiques et le tableau
   protected readonly movementsSample = signal<CashMovement[]>([]);
+  
   protected readonly loading = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
 
@@ -649,48 +811,78 @@ export class CashDashboardComponent implements OnInit {
     this.loadDashboard();
   }
 
+  protected onPresetChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as DatePreset;
+    this.datePreset.set(val);
+    
+    if (val !== 'custom') {
+      const { from, to } = computeDateRange(val);
+      this.dateFrom.set(from);
+      this.dateTo.set(to);
+    }
+    
+    this.loadDashboard();
+  }
+
+  protected onDateChange(type: 'from' | 'to', event: Event): void {
+    const val = (event.target as HTMLInputElement).value;
+    if (type === 'from') this.dateFrom.set(val);
+    else this.dateTo.set(val);
+    this.loadDashboard();
+  }
+
   protected loadDashboard(): void {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    let summaryLoaded = false;
-    let listLoaded = false;
-    let hadError: string | null = null;
-
-    const finishIfReady = () => {
-      if (summaryLoaded && listLoaded) {
-        if (hadError && !this.summary() && this.movementsSample().length === 0) {
-          this.errorMsg.set(hadError);
-        }
-        this.loading.set(false);
-      }
-    };
-
-    this.cashApi.getSummary().subscribe({
-      next: (res) => {
-        this.summary.set(res);
-        summaryLoaded = true;
-        finishIfReady();
-      },
-      error: (err: ApiError) => {
-        hadError = err?.message || 'Erreur lors du chargement de la synthèse.';
-        summaryLoaded = true;
-        finishIfReady();
-      },
-    });
-
+    // On fait UN SEUL appel à l'API pour récupérer les mouvements de la période
     this.cashApi
-      .listMovements({ ordering: '-created_at', page: 1, page_size: 100 })
+      .listMovements({ 
+        date_from: this.dateFrom(), 
+        date_to: this.dateTo(),
+        ordering: '-created_at', 
+        page: 1, 
+        page_size: 100 
+      })
       .subscribe({
         next: (res) => {
-          this.movementsSample.set(res.results ?? []);
-          listLoaded = true;
-          finishIfReady();
+          const movements = res.results ?? [];
+          this.movementsSample.set(movements);
+
+          // On calcule les totaux nous-mêmes avec Angular !
+          let totalIn = 0n;
+          let totalOut = 0n;
+          let countIn = 0;
+          let countOut = 0;
+
+          for (const mv of movements) {
+            const amt = parseDecimalToScaled(mv.amount, 2);
+            if (mv.direction === 'IN') {
+              totalIn += amt;
+              countIn++;
+            } else if (mv.direction === 'OUT') {
+              totalOut += amt;
+              countOut++;
+            }
+          }
+
+          const balance = totalIn - totalOut;
+
+          this.summary.set({
+            total_in: formatScaled(totalIn, 2),
+            total_out: formatScaled(totalOut, 2),
+            balance: formatScaled(balance, 2),
+            count_in: countIn,
+            count_out: countOut,
+          });
+
+          this.loading.set(false);
         },
         error: (err: ApiError) => {
-          hadError = err?.message || 'Erreur lors du chargement des opérations récentes.';
-          listLoaded = true;
-          finishIfReady();
+          this.errorMsg.set(
+            err?.message || 'Erreur lors du chargement des opérations récentes.'
+          );
+          this.loading.set(false);
         },
       });
   }

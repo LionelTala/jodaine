@@ -22,6 +22,68 @@ import {
 } from '../../core/orders/orders.api';
 import { PageHeaderComponent } from '../../shared/page-header';
 
+// --- NOUVEAU : GESTION DES DATES ---
+export type DatePreset = 
+  | 'today' 
+  | 'yesterday' 
+  | 'this_week' 
+  | 'this_month' 
+  | 'last_month' 
+  | 'this_year' 
+  | 'all' 
+  | 'custom';
+
+function getTodayStr(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const localDate = new Date(now.getTime() - offset * 60 * 1000);
+  return localDate.toISOString().split('T')[0];
+}
+
+function computeDateRange(preset: DatePreset): { from: string; to: string } {
+  const todayStr = getTodayStr();
+  const today = new Date(todayStr);
+
+  if (preset === 'all') return { from: '', to: '' };
+  if (preset === 'today') return { from: todayStr, to: todayStr };
+
+  if (preset === 'yesterday') {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const str = yesterday.toISOString().split('T')[0];
+    return { from: str, to: str };
+  }
+
+  if (preset === 'this_week') {
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1); 
+    const monday = new Date(today.setDate(diff));
+    return { from: monday.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'last_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { 
+      from: firstDay.toISOString().split('T')[0], 
+      to: lastDay.toISOString().split('T')[0] 
+    };
+  }
+
+  if (preset === 'this_year') {
+    const firstDay = new Date(today.getFullYear(), 0, 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  return { from: todayStr, to: todayStr };
+}
+// --- FIN NOUVEAU ---
+
 const ALLOWED_ORDERINGS = new Set<OrderOrdering>([
   '-created_at',
   'created_at',
@@ -114,27 +176,50 @@ const INITIAL_FILTERS: OrdersFilters = {
             </select>
           </div>
 
+          <!-- NOUVEAU : SÉLECTEUR DE PÉRIODE -->
           <div class="field">
-            <label class="label" for="order-date-from">Date de début</label>
-            <input
-              id="order-date-from"
-              type="date"
-              class="input"
-              [value]="filters().dateFrom"
-              (change)="onDateFromChange($event)"
-            />
+            <label class="label" for="order-preset">Période</label>
+            <select
+              id="order-preset"
+              class="select"
+              [value]="datePreset()"
+              (change)="onPresetChange($event)"
+            >
+              <option value="today">Aujourd'hui</option>
+              <option value="yesterday">Hier</option>
+              <option value="this_week">Cette semaine</option>
+              <option value="this_month">Ce mois</option>
+              <option value="last_month">Mois précédent</option>
+              <option value="this_year">Cette année</option>
+              <option value="all">Toutes les périodes</option>
+              <option value="custom">Personnalisé</option>
+            </select>
           </div>
 
-          <div class="field">
-            <label class="label" for="order-date-to">Date de fin</label>
-            <input
-              id="order-date-to"
-              type="date"
-              class="input"
-              [value]="filters().dateTo"
-              (change)="onDateToChange($event)"
-            />
-          </div>
+          <!-- DATES PERSONNALISÉES -->
+          @if (datePreset() === 'custom') {
+            <div class="field">
+              <label class="label" for="order-date-from">Date de début</label>
+              <input
+                id="order-date-from"
+                type="date"
+                class="input"
+                [value]="filters().dateFrom"
+                (change)="onDateFromChange($event)"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="order-date-to">Date de fin</label>
+              <input
+                id="order-date-to"
+                type="date"
+                class="input"
+                [value]="filters().dateTo"
+                (change)="onDateToChange($event)"
+              />
+            </div>
+          }
 
           <div class="field">
             <label class="label" for="order-ordering">Tri</label>
@@ -779,8 +864,12 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     this.auth.hasPermission('orders.create'),
   );
 
-  // Signal unifié pour les filtres (Optimisation)
+  // Signal unifié pour les filtres
   protected readonly filters = signal<OrdersFilters>(INITIAL_FILTERS);
+
+  // --- NOUVEAU : SIGNAUX DE DATES ---
+  protected readonly datePreset = signal<DatePreset>('today');
+  // ---------------------------------
 
   protected readonly orders = signal<OrderItem[]>([]);
   protected readonly customersOptions = signal<CustomerItem[]>([]);
@@ -821,8 +910,23 @@ export class OrdersListComponent implements OnInit, OnDestroy {
         const rawCustomer = Number.parseInt(params.get('customer') ?? '', 10);
         const customerId =
           Number.isFinite(rawCustomer) && rawCustomer > 0 ? rawCustomer : null;
-        const rawFrom = (params.get('date_from') ?? '').trim();
-        const rawTo = (params.get('date_to') ?? '').trim();
+        
+        // --- LOGIQUE DES DATES ---
+        const preset = (params.get('preset') ?? 'today') as DatePreset;
+        this.datePreset.set(preset);
+
+        let rawFrom = '';
+        let rawTo = '';
+        if (preset === 'custom') {
+          rawFrom = (params.get('date_from') ?? '').trim();
+          rawTo = (params.get('date_to') ?? '').trim();
+        } else {
+          const { from, to } = computeDateRange(preset);
+          rawFrom = from;
+          rawTo = to;
+        }
+        // -------------------------
+
         const rawOrdering = (params.get('ordering') ?? '').trim() as OrderOrdering;
         const parsedPage = Number.parseInt(params.get('page') ?? '1', 10);
         const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
@@ -866,6 +970,32 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     this.updateQueryParams({ customer: value, page: 1 });
   }
 
+  // --- NOUVELLES MÉTHODES DE GESTION DES DATES ---
+  protected onPresetChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as DatePreset;
+    this.datePreset.set(val);
+    
+    let rawFrom = '';
+    let rawTo = '';
+    if (val !== 'custom') {
+      const { from, to } = computeDateRange(val);
+      rawFrom = from;
+      rawTo = to;
+    } else {
+      rawFrom = this.filters().dateFrom;
+      rawTo = this.filters().dateTo;
+    }
+
+    this.filters.update(f => ({ ...f, dateFrom: rawFrom, dateTo: rawTo }));
+    
+    this.updateQueryParams({ 
+      preset: val !== 'today' ? val : null, 
+      date_from: rawFrom || null, 
+      date_to: rawTo || null,
+      page: 1 
+    });
+  }
+
   protected onDateFromChange(event: Event): void {
     const target = event.target as HTMLInputElement;
     const value = (target.value || '').trim();
@@ -879,6 +1009,7 @@ export class OrdersListComponent implements OnInit, OnDestroy {
     this.filters.update(f => ({ ...f, dateTo: value }));
     this.updateQueryParams({ date_to: value || null, page: 1 });
   }
+  // ------------------------------------------------
 
   protected onOrderingChange(event: Event): void {
     const target = event.target as HTMLSelectElement;
@@ -893,9 +1024,12 @@ export class OrdersListComponent implements OnInit, OnDestroy {
 
   protected resetFilters(): void {
     this.filters.set(INITIAL_FILTERS);
+    this.datePreset.set('today');
+    
     this.updateQueryParams({
       search: null,
       customer: null,
+      preset: null,
       date_from: null,
       date_to: null,
       ordering: null,

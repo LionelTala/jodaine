@@ -2,27 +2,10 @@
   <header class="page-header">
     <div class="page-header__titles">
       <h1 class="page-title">Approvisionnements</h1>
-      <p class="page-subtitle">Anticipez les besoins du dépôt et préparez vos commandes.</p>
+      <p class="page-subtitle">Sélectionnez les produits et les quantités à commander.</p>
     </div>
 
     <div class="header-actions">
-      <div class="horizon-selector" role="group" aria-label="Période de prévision">
-        <span class="horizon-selector__label">Horizon :</span>
-        <div class="horizon-selector__buttons">
-          @for (days of horizons; track days) {
-            <button
-              type="button"
-              class="horizon-btn"
-              [class.horizon-btn--active]="horizon() === days"
-              [attr.aria-pressed]="horizon() === days"
-              (click)="selectHorizon(days)"
-            >
-              {{ days }} jours
-            </button>
-          }
-        </div>
-      </div>
-
       <button
         type="button"
         class="cart-trigger-btn"
@@ -63,23 +46,6 @@
         </select>
       </div>
 
-      <div class="filter-field">
-        <label class="filter-label" for="procurement-priority">Priorité</label>
-        <select
-          id="procurement-priority"
-          class="filter-select"
-          [ngModel]="priority()"
-          (ngModelChange)="onPriorityChange($event)"
-        >
-          <option value="">Toutes les priorités</option>
-          <option value="rupture">Rupture</option>
-          <option value="below_threshold">Sous seuil d'alerte</option>
-          <option value="near_threshold">Proche du seuil</option>
-          <option value="sufficient">Stock suffisant</option>
-          <option value="no_threshold">Sans seuil défini</option>
-        </select>
-      </div>
-
       @if (hasActiveFilters()) {
         <div class="filter-actions">
           <button type="button" class="btn-secondary" (click)="resetFilters()">
@@ -90,19 +56,16 @@
     </div>
 
     <div class="filters-meta">
-      <span class="period-pill">
-        Période active : <strong>{{ horizon() }} jours</strong>
-      </span>
       <span class="history-info">
-        Historique analysé : {{ historyDays() }} jours · {{ totalCount() }} produit(s)
+        {{ totalCount() }} produit(s) trouvé(s)
       </span>
     </div>
   </section>
 
   @if (loading()) {
     <div class="state-card" role="status">
-      <p class="state-card__title">Chargement des suggestions d'approvisionnement…</p>
-      <p class="state-card__text">Calcul des niveaux de stock et des prévisions sur {{ horizon() }} jours.</p>
+      <p class="state-card__title">Chargement des produits…</p>
+      <p class="state-card__text">Récupération de la liste depuis le catalogue.</p>
     </div>
   } @else if (errorMessage(); as err) {
     <div class="state-card state-card--error" role="alert">
@@ -114,7 +77,7 @@
     <div class="state-card">
       <p class="state-card__title">Aucun produit trouvé</p>
       <p class="state-card__text">
-        Aucun produit ne correspond aux filtres sélectionnés pour la période de {{ horizon() }} jours.
+        Aucun produit ne correspond aux filtres sélectionnés.
       </p>
       @if (hasActiveFilters()) {
         <button type="button" class="btn-secondary" (click)="resetFilters()">
@@ -123,24 +86,17 @@
       }
     </div>
   } @else {
-    <!-- Vue Desktop : Tableau -->
+    <!-- Vue Desktop : Tableau simplifié -->
     <div class="table-card desktop-only">
       <div class="table-responsive">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Priorité</th>
               <th>Produit</th>
               <th>Référence</th>
               <th>Marque</th>
               <th>Conditionnement</th>
               <th>Stock actuel</th>
-              <th>Seuil d'alerte</th>
-              <th>Ratio</th>
-              <th>Conso. moy. / jour</th>
-              <th>Prévision besoin</th>
-              <th>Qté recommandée</th>
-              <th>Coût estimé</th>
               <th>Quantité à commander</th>
               <th>Action</th>
             </tr>
@@ -148,11 +104,6 @@
           <tbody>
             @for (item of items(); track item.product.id) {
               <tr>
-                <td>
-                  <span [class]="priorityBadgeClass(item.priority)">
-                    {{ item.priority_label }}
-                  </span>
-                </td>
                 <td class="cell-product">{{ item.product.name }}</td>
                 <td class="cell-mono">{{ item.product.reference }}</td>
                 <td>{{ item.product.brand?.name || '—' }}</td>
@@ -161,24 +112,6 @@
                   <span class="cell-sub">({{ item.product.units_per_pack }} btl)</span>
                 </td>
                 <td class="cell-strong">{{ formatStock(item) }}</td>
-                <td>{{ formatThreshold(item) }}</td>
-                <td>{{ formatRatio(item.ratio) }}</td>
-                <td>
-                  <span [class.text-muted]="!item.history_sufficient">
-                    {{ formatDailyAvg(item) }}
-                  </span>
-                </td>
-                <td>
-                  <span [class.text-muted]="!item.history_sufficient">
-                    {{ formatForecastNeed(item) }}
-                  </span>
-                </td>
-                <td class="cell-strong">
-                  <span [class.text-muted]="!item.history_sufficient">
-                    {{ formatRecommendedPacks(item) }}
-                  </span>
-                </td>
-                <td>{{ formatCurrency(item.estimated_cost) }}</td>
                 <td>
                   <div class="qty-control">
                     <input
@@ -214,7 +147,7 @@
       </div>
     </div>
 
-    <!-- Vue Mobile / Tablette : Cartes -->
+    <!-- Vue Mobile : Cartes simplifiées -->
     <div class="cards-list mobile-only">
       @for (item of items(); track item.product.id) {
         <article class="product-card">
@@ -226,39 +159,12 @@
                 {{ item.product.brand?.name || 'Sans marque' }} · {{ item.product.packaging_type_label }} ({{ item.product.units_per_pack }} btl)
               </p>
             </div>
-            <span [class]="priorityBadgeClass(item.priority)">
-              {{ item.priority_label }}
-            </span>
           </div>
 
           <dl class="product-card__metrics">
             <div>
               <dt>Stock actuel</dt>
               <dd>{{ formatStock(item) }}</dd>
-            </div>
-            <div>
-              <dt>Seuil d'alerte</dt>
-              <dd>{{ formatThreshold(item) }}</dd>
-            </div>
-            <div>
-              <dt>Ratio</dt>
-              <dd>{{ formatRatio(item.ratio) }}</dd>
-            </div>
-            <div>
-              <dt>Conso. moyenne</dt>
-              <dd [class.text-muted]="!item.history_sufficient">{{ formatDailyAvg(item) }}</dd>
-            </div>
-            <div>
-              <dt>Besoin ({{ horizon() }} j)</dt>
-              <dd [class.text-muted]="!item.history_sufficient">{{ formatForecastNeed(item) }}</dd>
-            </div>
-            <div>
-              <dt>Recommandé</dt>
-              <dd [class.text-muted]="!item.history_sufficient">{{ formatRecommendedPacks(item) }}</dd>
-            </div>
-            <div>
-              <dt>Coût estimé</dt>
-              <dd>{{ formatCurrency(item.estimated_cost) }}</dd>
             </div>
           </dl>
 
@@ -395,7 +301,6 @@
                   </div>
 
                   <div class="cart-line__pricing">
-                    <span class="cart-line__unit">P.U. : {{ formatCurrency(line.unitPurchasePricePack) }}</span>
                     <strong class="cart-line__total">{{ formatCurrency(lineTotalFcfa(line)) }}</strong>
                   </div>
                 </div>
@@ -437,7 +342,7 @@
     </aside>
   }
 
-  <!-- Modale de récapitulatif avant génération PDF (F1-C) -->
+  <!-- Modale de récapitulatif avant génération PDF -->
   @if (isReviewOpen()) {
     <div class="review-backdrop" (click)="closeOrderReview()"></div>
     <div
@@ -491,7 +396,6 @@
                 <th>Marque</th>
                 <th>Conditionnement</th>
                 <th>Quantité</th>
-                <th>P.U. achat</th>
                 <th>Total ligne</th>
               </tr>
             </thead>
@@ -505,7 +409,6 @@
                   <td class="cell-strong">
                     {{ line.quantityPacks }} {{ packUnitLabel(line.packagingType, line.quantityPacks) }}
                   </td>
-                  <td>{{ formatCurrency(line.unitPurchasePricePack) }}</td>
                   <td class="cell-strong">{{ formatCurrency(lineTotalFcfa(line)) }}</td>
                 </tr>
               }

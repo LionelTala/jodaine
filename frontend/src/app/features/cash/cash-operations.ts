@@ -1,4 +1,12 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnDestroy, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 
@@ -23,8 +31,71 @@ import { CashCancelModalComponent } from './cash-cancel-modal';
 import { CashMovementFormComponent } from './cash-movement-form';
 import { CashReportSectionComponent } from './cash-report-section';
 
+// --- NOUVEAU : GESTION DES DATES ---
+export type DatePreset = 
+  | 'today' 
+  | 'yesterday' 
+  | 'this_week' 
+  | 'this_month' 
+  | 'last_month' 
+  | 'this_year' 
+  | 'all' 
+  | 'custom';
+
+function getTodayStr(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const localDate = new Date(now.getTime() - offset * 60 * 1000);
+  return localDate.toISOString().split('T')[0];
+}
+
+function computeDateRange(preset: DatePreset): { from: string; to: string } {
+  const todayStr = getTodayStr();
+  const today = new Date(todayStr);
+
+  if (preset === 'all') return { from: '', to: '' };
+  if (preset === 'today') return { from: todayStr, to: todayStr };
+
+  if (preset === 'yesterday') {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const str = yesterday.toISOString().split('T')[0];
+    return { from: str, to: str };
+  }
+
+  if (preset === 'this_week') {
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1); 
+    const monday = new Date(today.setDate(diff));
+    return { from: monday.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'last_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { 
+      from: firstDay.toISOString().split('T')[0], 
+      to: lastDay.toISOString().split('T')[0] 
+    };
+  }
+
+  if (preset === 'this_year') {
+    const firstDay = new Date(today.getFullYear(), 0, 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  return { from: todayStr, to: todayStr };
+}
+// --- FIN NOUVEAU ---
+
 @Component({
   selector: 'app-cash-operations',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
     RouterLink,
     PageHeaderComponent,
@@ -60,6 +131,51 @@ import { CashReportSectionComponent } from './cash-report-section';
 
       <section class="filters-card" aria-label="Filtres des opérations">
         <div class="filters-grid">
+          <!-- NOUVEAU : SÉLECTEUR DE PÉRIODE -->
+          <div class="field field--span2">
+            <label class="label" for="cash-f-preset">Période</label>
+            <select
+              id="cash-f-preset"
+              class="select"
+              [value]="datePreset()"
+              (change)="onPresetChange($event)"
+            >
+              <option value="today">Aujourd'hui</option>
+              <option value="yesterday">Hier</option>
+              <option value="this_week">Cette semaine</option>
+              <option value="this_month">Ce mois</option>
+              <option value="last_month">Mois précédent</option>
+              <option value="this_year">Cette année</option>
+              <option value="all">Toutes les périodes</option>
+              <option value="custom">Personnalisé</option>
+            </select>
+          </div>
+
+          <!-- DATES PERSONNALISÉES -->
+          @if (datePreset() === 'custom') {
+            <div class="field">
+              <label class="label" for="cash-f-from">Date début</label>
+              <input
+                id="cash-f-from"
+                type="date"
+                class="input"
+                [value]="dateFrom()"
+                (change)="onDateChange('from', $event)"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="cash-f-to">Date fin</label>
+              <input
+                id="cash-f-to"
+                type="date"
+                class="input"
+                [value]="dateTo()"
+                (change)="onDateChange('to', $event)"
+              />
+            </div>
+          }
+
           <div class="field">
             <label class="label" for="cash-f-direction">Sens</label>
             <select
@@ -128,28 +244,6 @@ import { CashReportSectionComponent } from './cash-report-section';
               placeholder="ID utilisateur"
               [value]="createdBy()"
               (input)="onFilterInput('created_by', $event)"
-            />
-          </div>
-
-          <div class="field">
-            <label class="label" for="cash-f-from">Date début</label>
-            <input
-              id="cash-f-from"
-              type="date"
-              class="input"
-              [value]="dateFrom()"
-              (change)="onFilterInput('date_from', $event)"
-            />
-          </div>
-
-          <div class="field">
-            <label class="label" for="cash-f-to">Date fin</label>
-            <input
-              id="cash-f-to"
-              type="date"
-              class="input"
-              [value]="dateTo()"
-              (change)="onFilterInput('date_to', $event)"
             />
           </div>
 
@@ -860,28 +954,28 @@ import { CashReportSectionComponent } from './cash-report-section';
         justify-content: space-between;
       }
     
-.cash-form-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1rem;
-  background: rgba(15, 23, 42, 0.65);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
+      .cash-form-backdrop {
+        position: fixed;
+        inset: 0;
+        z-index: 60;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: rgba(15, 23, 42, 0.65);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
 
-.cash-form-modal {
-  width: min(100%, 40rem);
-  max-height: 92dvh;
-  overflow-y: auto;
-  background: #ffffff;
-  border-radius: 1rem;
-  box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
-}
-}
+      .cash-form-modal {
+        width: min(100%, 40rem);
+        max-height: 92dvh;
+        overflow-y: auto;
+        background: #ffffff;
+        border-radius: 1rem;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25);
+      }
+    }
   `],
 })
 export class CashOperationsComponent implements OnInit, OnDestroy {
@@ -897,6 +991,12 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
   protected readonly canManage = computed<boolean>(() =>
     this.auth.hasPermission('cash.manage'),
   );
+
+  // --- SIGNAUX DE DATES ---
+  protected readonly datePreset = signal<DatePreset>('today');
+  protected readonly dateFrom = signal<string>(getTodayStr());
+  protected readonly dateTo = signal<string>(getTodayStr());
+  // -------------------------
 
   protected readonly movements = signal<CashMovement[]>([]);
   protected readonly totalCount = signal<number>(0);
@@ -924,8 +1024,6 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
   protected readonly paymentMethod = signal<'' | CashPaymentMethod>('');
   protected readonly expenseCategory = signal<'' | CashExpenseCategory>('');
   protected readonly createdBy = signal<string>('');
-  protected readonly dateFrom = signal<string>('');
-  protected readonly dateTo = signal<string>('');
   protected readonly search = signal<string>('');
   protected readonly ordering = signal<CashOrderingField>('-created_at');
 
@@ -942,8 +1040,22 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
       const pm = (qp.get('payment_method') ?? '') as '' | CashPaymentMethod;
       const ec = (qp.get('expense_category') ?? '') as '' | CashExpenseCategory;
       const cb = qp.get('created_by') ?? '';
-      const df = qp.get('date_from') ?? '';
-      const dt = qp.get('date_to') ?? '';
+      
+      // On récupère le preset de l'URL, sinon on met 'today' par défaut
+      const preset = (qp.get('preset') ?? 'today') as DatePreset;
+      this.datePreset.set(preset);
+
+      // Si on est en mode custom, on lit les dates de l'URL
+      if (preset === 'custom') {
+        this.dateFrom.set(qp.get('date_from') ?? getTodayStr());
+        this.dateTo.set(qp.get('date_to') ?? getTodayStr());
+      } else {
+        // Sinon on calcule les dates selon le preset
+        const { from, to } = computeDateRange(preset);
+        this.dateFrom.set(from);
+        this.dateTo.set(to);
+      }
+
       const s = qp.get('search') ?? '';
       const ord = ((qp.get('ordering') ?? '-created_at') as CashOrderingField);
       const rawPage = qp.get('page');
@@ -955,8 +1067,6 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
       this.paymentMethod.set(pm);
       this.expenseCategory.set(ec);
       this.createdBy.set(cb);
-      this.dateFrom.set(df);
-      this.dateTo.set(dt);
       this.search.set(s);
       this.ordering.set(ord);
       this.page.set(targetPage);
@@ -1005,6 +1115,28 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
     this.fetchMovements(1);
   }
 
+  // --- NOUVELLES MÉTHODES DE GESTION DES DATES ---
+  protected onPresetChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as DatePreset;
+    this.datePreset.set(val);
+    
+    if (val !== 'custom') {
+      const { from, to } = computeDateRange(val);
+      this.dateFrom.set(from);
+      this.dateTo.set(to);
+    }
+    
+    this.syncUrl(1);
+  }
+
+  protected onDateChange(type: 'from' | 'to', event: Event): void {
+    const val = (event.target as HTMLInputElement).value;
+    if (type === 'from') this.dateFrom.set(val);
+    else this.dateTo.set(val);
+    this.syncUrl(1);
+  }
+  // ------------------------------------------------
+
   protected onFilterSelect(
     field: 'direction' | 'origin' | 'payment_method' | 'expense_category' | 'ordering',
     event: Event,
@@ -1019,13 +1151,11 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
   }
 
   protected onFilterInput(
-    field: 'created_by' | 'date_from' | 'date_to' | 'search',
+    field: 'created_by' | 'search',
     event: Event,
   ): void {
     const val = (event.target as HTMLInputElement).value;
     if (field === 'created_by') this.createdBy.set(val);
-    if (field === 'date_from') this.dateFrom.set(val);
-    if (field === 'date_to') this.dateTo.set(val);
     if (field === 'search') this.search.set(val);
     this.syncUrl(1);
   }
@@ -1036,10 +1166,15 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
     this.paymentMethod.set('');
     this.expenseCategory.set('');
     this.createdBy.set('');
-    this.dateFrom.set('');
-    this.dateTo.set('');
     this.search.set('');
     this.ordering.set('-created_at');
+    
+    // On remet la date à "Aujourd'hui" par défaut
+    this.datePreset.set('today');
+    const { from, to } = computeDateRange('today');
+    this.dateFrom.set(from);
+    this.dateTo.set(to);
+
     this.syncUrl(1);
   }
 
@@ -1096,6 +1231,7 @@ export class CashOperationsComponent implements OnInit, OnDestroy {
       created_by: this.createdBy().trim() || null,
       date_from: this.dateFrom() || null,
       date_to: this.dateTo() || null,
+      preset: this.datePreset() !== 'today' ? this.datePreset() : null, // On n'ajoute le preset que s'il n'est pas par défaut
       search: this.search().trim() || null,
       ordering: this.ordering() !== '-created_at' ? this.ordering() : null,
       page: targetPage > 1 ? targetPage : null,

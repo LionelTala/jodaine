@@ -682,35 +682,6 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
               </div>
             </dl>
 
-            <div class="field">
-              <label class="label" for="order-notes">Notes (facultatif)</label>
-              <textarea
-                id="order-notes"
-                rows="3"
-                class="textarea"
-                placeholder="Remarques sur la commande..."
-                [value]="notes()"
-                (input)="onNotesInput($event)"
-              ></textarea>
-            </div>
-
-            <div class="payment-confirm-box">
-              <label class="checkbox-label" for="confirm-full-payment">
-                <input
-                  id="confirm-full-payment"
-                  type="checkbox"
-                  [checked]="paymentConfirmed()"
-                  (change)="onPaymentConfirmChange($event)"
-                />
-                <span>
-                  Je confirme que le client a intégralement payé cette commande en dehors de l'application.
-                </span>
-              </label>
-              @if (paymentConfirmError(); as pErr) {
-                <p class="field-error" role="alert">{{ pErr }}</p>
-              }
-            </div>
-
             <button
               type="button"
               class="btn-primary-orange btn-submit-order"
@@ -1398,32 +1369,6 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
       color: var(--jd-navy, #0a2a66);
     }
 
-    .payment-confirm-box {
-      padding: 0.75rem 0.85rem;
-      border-radius: 8px;
-      border: 1px solid #cbd5e1;
-      background: #f8fafc;
-      display: flex;
-      flex-direction: column;
-      gap: 0.4rem;
-    }
-
-    .checkbox-label {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.55rem;
-      font-size: 0.83rem;
-      font-weight: 600;
-      color: #0f172a;
-      line-height: 1.4;
-      cursor: pointer;
-    }
-
-    .checkbox-label input {
-      margin-top: 0.15rem;
-      flex: 0 0 auto;
-    }
-
     .alert-banner {
       padding: 0.75rem 0.95rem;
       border-radius: 8px;
@@ -1632,8 +1577,9 @@ export class OrderCreateComponent implements OnInit {
   protected readonly loadingCustomers = signal<boolean>(false);
   protected readonly customersError = signal<string | null>(null);
   protected readonly customerFieldError = signal<string | null>(null);
-  protected readonly notes = signal<string>('');
-
+  
+  // Plus de signal notes()
+  
   protected readonly products = signal<CatalogProductRecord[]>([]);
   protected readonly productQuery = signal<string>('');
   protected readonly loadingProducts = signal<boolean>(false);
@@ -1649,8 +1595,7 @@ export class OrderCreateComponent implements OnInit {
   protected readonly cartFieldError = signal<string | null>(null);
   protected readonly emptyReturnObservation = signal<string>('');
 
-  protected readonly paymentConfirmed = signal<boolean>(false);
-  protected readonly paymentConfirmError = signal<string | null>(null);
+  // Plus de paymentConfirmed ni paymentConfirmError
   protected readonly submittingOrder = signal<boolean>(false);
   protected readonly submitGlobalError = signal<string | null>(null);
   protected readonly stockOrEmptiesErrors = signal<string[]>([]);
@@ -1751,14 +1696,6 @@ export class OrderCreateComponent implements OnInit {
     }
   }
 
-  protected onPaymentConfirmChange(event: Event): void {
-    const target = event.target as HTMLInputElement;
-    this.paymentConfirmed.set(Boolean(target.checked));
-    if (target.checked) {
-      this.paymentConfirmError.set(null);
-    }
-  }
-
   protected submitOrder(): void {
     if (this.submittingOrder()) return;
 
@@ -1767,7 +1704,6 @@ export class OrderCreateComponent implements OnInit {
     this.emptiesErrorMessages.set([]);
     this.customerFieldError.set(null);
     this.cartFieldError.set(null);
-    this.paymentConfirmError.set(null);
 
     let hasClientError = false;
     const customer = this.selectedCustomer();
@@ -1802,27 +1738,20 @@ export class OrderCreateComponent implements OnInit {
       });
     }
 
-    if (!this.paymentConfirmed()) {
-      this.paymentConfirmError.set(
-        'Vous devez confirmer que le client a intégralement payé cette commande en dehors de l’application.',
-      );
-      hasClientError = true;
-    }
-
     if (hasClientError || !customer) {
       this.submitGlobalError.set('Veuillez corriger les éléments signalés avant d’enregistrer.');
       return;
     }
 
-    const combinedNotes = [this.notes().trim(), this.emptyReturnObservation().trim() ? `Retours : ${this.emptyReturnObservation().trim()}` : '']
-      .filter(Boolean)
-      .join(' — ');
+    const combinedNotes = this.emptyReturnObservation().trim()
+      ? `Retours : ${this.emptyReturnObservation().trim()}`
+      : '';
 
     this.submittingOrder.set(true);
     this.ordersApi
       .create({
         customer: customer.id,
-        notes: combinedNotes,
+        notes: combinedNotes || undefined,
         lines: payloadLines,
       })
       .subscribe({
@@ -2448,11 +2377,6 @@ export class OrderCreateComponent implements OnInit {
 
   protected clearSelectedCustomer(): void {
     this.selectedCustomer.set(null);
-  }
-
-  protected onNotesInput(event: Event): void {
-    const target = event.target as HTMLTextAreaElement;
-    this.notes.set(target.value);
   }
 
   protected openQuickCustomerModal(): void {

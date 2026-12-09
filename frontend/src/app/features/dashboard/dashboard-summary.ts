@@ -1,4 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -26,6 +33,7 @@ const PERIOD_OPTIONS: PeriodOption[] = [
 
 @Component({
   selector: 'app-dashboard-summary',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="dash-section" aria-label="Tableau de bord">
       <div class="filter-bar">
@@ -76,7 +84,10 @@ const PERIOD_OPTIONS: PeriodOption[] = [
       }
 
       @if (loading()) {
-        <div class="state-card" role="status">Chargement des indicateurs…</div>
+        <div class="state-card" role="status">
+          <div class="spinner"></div>
+          <p>Chargement des indicateurs…</p>
+        </div>
       } @else if (errorMessage()) {
         <div class="state-card state-card--error" role="alert">
           <p>{{ errorMessage() }}</p>
@@ -364,11 +375,28 @@ const PERIOD_OPTIONS: PeriodOption[] = [
       text-align: center;
       color: var(--jd-muted);
       font-size: 0.92rem;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.65rem;
     }
 
     .state-card--error {
       border-color: rgba(185, 28, 28, 0.35);
       color: #991b1b;
+    }
+
+    .spinner {
+      width: 26px;
+      height: 26px;
+      border: 3px solid #e2e8f0;
+      border-top-color: var(--jd-orange);
+      border-radius: 999px;
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
     }
 
     .kpi-grid {
@@ -568,7 +596,10 @@ export class DashboardSummaryComponent implements OnInit {
   private readonly auth = inject(AuthService);
 
   protected readonly periodOptions = PERIOD_OPTIONS;
-  protected readonly selectedPeriod = signal<DashboardPeriodCode>('this_month');
+  
+  // --- MODIFICATION ICI : Par défaut sur 'today' au lieu de 'this_month' ---
+  protected readonly selectedPeriod = signal<DashboardPeriodCode>('today');
+  
   protected readonly dateFrom = signal<string>('');
   protected readonly dateTo = signal<string>('');
 

@@ -1,14 +1,5 @@
-﻿import { CommonModule } from '@angular/common';
+﻿import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpResponse } from '@angular/common/http';
-import {
-  Component,
-  HostListener,
-  OnDestroy,
-  OnInit,
-  computed,
-  inject,
-  signal,
-} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, Subscription, debounceTime, distinctUntilChanged } from 'rxjs';
@@ -21,18 +12,13 @@ import {
   ProcurementCartService,
   normalizePositiveIntegerPacks,
 } from './procurement-cart.service';
-import {
-  ForecastHorizon,
-  PackagingType,
-  ProcurementPriority,
-  ProcurementSuggestion,
-} from './procurement.model';
+import { PackagingType, ProcurementSuggestion } from './procurement.model';
 import { ProcurementService } from './procurement.service';
 
 @Component({
   selector: 'app-procurement-page',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [FormsModule],
   templateUrl: './procurement-page.html',
   styleUrl: './procurement-page.scss',
 })
@@ -47,12 +33,9 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
   private readonly searchInput$ = new Subject<string>();
   private readonly subs = new Subscription();
 
-  protected readonly horizons: readonly ForecastHorizon[] = [7, 15, 30];
-
-  protected readonly horizon = signal<ForecastHorizon>(30);
+  // On garde uniquement la recherche et le conditionnement
   protected readonly search = signal<string>('');
   protected readonly packagingType = signal<PackagingType | ''>('');
-  protected readonly priority = signal<ProcurementPriority | ''>('');
   protected readonly page = signal<number>(1);
   protected readonly pageSize = signal<number>(20);
 
@@ -60,14 +43,11 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
   protected readonly errorMessage = signal<string | null>(null);
   protected readonly items = signal<ProcurementSuggestion[]>([]);
   protected readonly totalCount = signal<number>(0);
-  protected readonly historyDays = signal<number>(30);
 
-  /** Quantités saisies par productId (entiers strictement positifs uniquement). */
   protected readonly draftQuantities = signal<Record<number, number>>({});
   protected readonly quantityErrors = signal<Record<number, string>>({});
   protected readonly cartLineErrors = signal<Record<number, string>>({});
 
-  /** État F1-C / F1-D : récapitulatif et génération du bon PDF */
   protected readonly isReviewOpen = signal<boolean>(false);
   protected readonly generatingPdf = signal<boolean>(false);
   protected readonly pdfErrorMessage = signal<string | null>(null);
@@ -89,20 +69,8 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
   protected readonly hasActiveFilters = computed(
     () =>
       this.search().trim().length > 0 ||
-      this.packagingType() !== '' ||
-      this.priority() !== '',
+      this.packagingType() !== '',
   );
-
-  @HostListener('document:keydown.escape')
-  protected onEscapeKey(): void {
-    if (this.isReviewOpen() && !this.generatingPdf()) {
-      this.closeOrderReview();
-      return;
-    }
-    if (this.cart.isDrawerOpen() && !this.generatingPdf()) {
-      this.cart.closeDrawer();
-    }
-  }
 
   ngOnInit(): void {
     this.subs.add(
@@ -117,36 +85,16 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
 
     this.subs.add(
       this.route.queryParamMap.subscribe((params) => {
-        const rawHorizon = Number(params.get('horizon'));
-        const validHorizon: ForecastHorizon =
-          rawHorizon === 7 || rawHorizon === 15 || rawHorizon === 30 ? rawHorizon : 30;
-
         const rawPackaging = params.get('packaging_type');
         const validPackaging: PackagingType | '' =
           rawPackaging === 'CRATE' || rawPackaging === 'CARTON' ? rawPackaging : '';
-
-        const rawPriority = params.get('priority');
-        const validPriorities: readonly ProcurementPriority[] = [
-          'rupture',
-          'below_threshold',
-          'near_threshold',
-          'sufficient',
-          'no_threshold',
-        ];
-        const validPriority: ProcurementPriority | '' = validPriorities.includes(
-          rawPriority as ProcurementPriority,
-        )
-          ? (rawPriority as ProcurementPriority)
-          : '';
 
         const rawPage = Number(params.get('page'));
         const validPage = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
 
         const rawSearch = params.get('search') ?? '';
 
-        this.horizon.set(validHorizon);
         this.packagingType.set(validPackaging);
-        this.priority.set(validPriority);
         this.page.set(validPage);
         this.search.set(rawSearch);
 
@@ -157,15 +105,6 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.subs.unsubscribe();
-  }
-
-  protected selectHorizon(value: ForecastHorizon): void {
-    if (this.horizon() === value) {
-      return;
-    }
-    this.horizon.set(value);
-    this.page.set(1);
-    this.syncUrlAndLoad();
   }
 
   protected onSearchChange(value: string): void {
@@ -179,26 +118,9 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
     this.syncUrlAndLoad();
   }
 
-  protected onPriorityChange(value: string): void {
-    const allowed: readonly ProcurementPriority[] = [
-      'rupture',
-      'below_threshold',
-      'near_threshold',
-      'sufficient',
-      'no_threshold',
-    ];
-    const next: ProcurementPriority | '' = allowed.includes(value as ProcurementPriority)
-      ? (value as ProcurementPriority)
-      : '';
-    this.priority.set(next);
-    this.page.set(1);
-    this.syncUrlAndLoad();
-  }
-
   protected resetFilters(): void {
     this.search.set('');
     this.packagingType.set('');
-    this.priority.set('');
     this.page.set(1);
     this.syncUrlAndLoad();
   }
@@ -234,7 +156,7 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
     if (Object.prototype.hasOwnProperty.call(drafts, item.product.id)) {
       return drafts[item.product.id];
     }
-    return this.defaultPacksForSuggestion(item);
+    return 1; // Valeur par défaut simple : 1 pack
   }
 
   protected onDraftQuantityChange(item: ProcurementSuggestion, rawValue: unknown): void {
@@ -432,64 +354,11 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
     return `${this.formatNumber(packs)} ${packLabel}`;
   }
 
-  protected formatThreshold(item: ProcurementSuggestion): string {
-    if (item.threshold_packs === null || item.threshold_packs === undefined) {
-      return 'Non défini';
-    }
-    const packLabel = this.packUnitLabel(item.product.packaging_type, item.threshold_packs);
-    return `${this.formatNumber(item.threshold_packs)} ${packLabel}`;
-  }
-
-  protected formatRatio(ratio: number | null): string {
-    if (ratio === null || ratio === undefined) {
-      return '—';
-    }
-    return `${Math.round(ratio * 100)} %`;
-  }
-
-  protected formatDailyAvg(item: ProcurementSuggestion): string {
-    if (!item.history_sufficient || item.daily_avg_bottles === null) {
-      return 'Historique insuffisant';
-    }
-    return `${this.formatNumber(item.daily_avg_bottles)} btl/j`;
-  }
-
-  protected formatForecastNeed(item: ProcurementSuggestion): string {
-    if (!item.history_sufficient || item.forecast_demand_bottles === null) {
-      return 'Historique insuffisant';
-    }
-    return `${this.formatNumber(item.forecast_demand_bottles)} btl (${this.horizon()} j)`;
-  }
-
-  protected formatRecommendedPacks(item: ProcurementSuggestion): string {
-    if (!item.history_sufficient) {
-      return 'Historique insuffisant';
-    }
-    const packLabel = this.packUnitLabel(item.product.packaging_type, item.recommended_packs);
-    return `${this.formatNumber(item.recommended_packs)} ${packLabel}`;
-  }
-
   protected formatCurrency(amount: number | null | undefined): string {
     if (amount === null || amount === undefined) {
       return '—';
     }
     return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }).format(Math.round(amount))} FCFA`;
-  }
-
-  protected priorityBadgeClass(priority: ProcurementPriority): string {
-    switch (priority) {
-      case 'rupture':
-        return 'badge badge--rupture';
-      case 'below_threshold':
-        return 'badge badge--below';
-      case 'near_threshold':
-        return 'badge badge--near';
-      case 'sufficient':
-        return 'badge badge--sufficient';
-      case 'no_threshold':
-      default:
-        return 'badge badge--neutral';
-    }
   }
 
   private extractFilenameFromDisposition(disposition: string | null): string {
@@ -523,31 +392,10 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  private defaultPacksForSuggestion(item: ProcurementSuggestion): number {
-    if (item.history_sufficient && item.recommended_packs > 0) {
-      return Math.floor(item.recommended_packs);
-    }
-    return 1;
-  }
-
-  private syncDraftQuantities(suggestions: ProcurementSuggestion[]): void {
-    this.draftQuantities.update((current) => {
-      const next = { ...current };
-      for (const s of suggestions) {
-        if (!Object.prototype.hasOwnProperty.call(next, s.product.id)) {
-          next[s.product.id] = this.defaultPacksForSuggestion(s);
-        }
-      }
-      return next;
-    });
-  }
-
   private syncUrlAndLoad(): void {
     const queryParams: Record<string, string | number | null> = {
-      horizon: this.horizon() !== 30 ? this.horizon() : null,
       search: this.search().trim().length > 0 ? this.search().trim() : null,
       packaging_type: this.packagingType() || null,
-      priority: this.priority() || null,
       page: this.page() > 1 ? this.page() : null,
     };
 
@@ -564,10 +412,8 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
 
     this.procurementService
       .getSuggestions({
-        horizon: this.horizon(),
         search: this.search(),
         packaging_type: this.packagingType(),
-        priority: this.priority(),
         page: this.page(),
         page_size: this.pageSize(),
       })
@@ -575,14 +421,24 @@ export class ProcurementPageComponent implements OnInit, OnDestroy {
         next: (res) => {
           const results = res.results ?? [];
           this.items.set(results);
-          this.syncDraftQuantities(results);
+          
+          // On initialise les quantités par défaut à 1 si pas déjà présentes
+          this.draftQuantities.update((current) => {
+            const next = { ...current };
+            for (const s of results) {
+              if (!Object.prototype.hasOwnProperty.call(next, s.product.id)) {
+                next[s.product.id] = 1;
+              }
+            }
+            return next;
+          });
+
           this.totalCount.set(res.count ?? 0);
-          this.historyDays.set(res.history_days ?? 30);
           this.loading.set(false);
         },
         error: (err: ApiError) => {
           this.loading.set(false);
-          const msg = err.message || 'Impossible de charger les besoins d’approvisionnement.';
+          const msg = err.message || 'Impossible de charger la liste des produits.';
           this.errorMessage.set(msg);
           this.toast.error(msg);
         },

@@ -1,4 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { 
+  ChangeDetectionStrategy, 
+  Component, 
+  OnInit, 
+  computed, 
+  inject, 
+  signal 
+} from '@angular/core';
 import { RouterLink } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
@@ -14,8 +21,95 @@ import { ApiError } from '../../core/orders/orders.api';
 import { ToastService } from '../../core/toast/toast';
 import { PageHeaderComponent } from '../../shared/page-header';
 
+// --- GESTION DES DATES ---
+export type DatePreset = 
+  | 'today' 
+  | 'yesterday' 
+  | 'this_week' 
+  | 'this_month' 
+  | 'last_month' 
+  | 'this_year' 
+  | 'all' 
+  | 'custom';
+
+function getTodayStr(): string {
+  const now = new Date();
+  const offset = now.getTimezoneOffset();
+  const localDate = new Date(now.getTime() - offset * 60 * 1000);
+  return localDate.toISOString().split('T')[0];
+}
+
+function computeDateRange(preset: DatePreset): { from: string; to: string } {
+  const todayStr = getTodayStr();
+  const today = new Date(todayStr);
+
+  if (preset === 'all') return { from: '', to: '' };
+  if (preset === 'today') return { from: todayStr, to: todayStr };
+
+  if (preset === 'yesterday') {
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    const str = yesterday.toISOString().split('T')[0];
+    return { from: str, to: str };
+  }
+
+  if (preset === 'this_week') {
+    const day = today.getDay();
+    const diff = today.getDate() - day + (day === 0 ? -6 : 1); 
+    const monday = new Date(today.setDate(diff));
+    return { from: monday.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'this_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  if (preset === 'last_month') {
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0);
+    return { 
+      from: firstDay.toISOString().split('T')[0], 
+      to: lastDay.toISOString().split('T')[0] 
+    };
+  }
+
+  if (preset === 'this_year') {
+    const firstDay = new Date(today.getFullYear(), 0, 1);
+    return { from: firstDay.toISOString().split('T')[0], to: todayStr };
+  }
+
+  return { from: todayStr, to: todayStr };
+}
+// --- FIN GESTION DES DATES ---
+
+function parseDecimalToScaled(raw: string | number | null | undefined, scale = 2): bigint {
+  if (raw === null || raw === undefined) return 0n;
+  const normalized = String(raw).trim().replace(/\s+/g, '').replace(',', '.');
+  if (!/^[+-]?\d+(\.\d+)?$/.test(normalized)) return 0n;
+  const negative = normalized.startsWith('-');
+  const unsigned = normalized.replace(/^[+-]/, '');
+  const [intPart, fracPart = ''] = unsigned.split('.');
+  const padded = (fracPart + '0'.repeat(scale)).slice(0, scale);
+  const digits = `${intPart || '0'}${padded}`.replace(/^0+(?=\d)/, '') || '0';
+  const val = BigInt(digits);
+  return negative ? -val : val;
+}
+
+function formatScaled(scaled: bigint, scale = 2): string {
+  const negative = scaled < 0n;
+  const abs = negative ? -scaled : scaled;
+  const factor = 10n ** BigInt(scale);
+  const intPart = abs / factor;
+  const fracPart = (abs % factor).toString().padStart(scale, '0').replace(/0+$/, '');
+  const grouped = intPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  const prefix = negative ? '-' : '';
+  return fracPart ? `${prefix}${grouped},${fracPart}` : `${prefix}${grouped}`;
+}
+
 @Component({
   selector: 'app-banking-dashboard',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [RouterLink, PageHeaderComponent],
   template: `
     <section class="jd-bank-page">
@@ -48,6 +142,51 @@ import { PageHeaderComponent } from '../../shared/page-header';
           }
         </div>
       </app-page-header>
+
+      <!-- SÉLECTEUR DE PÉRIODE -->
+      <section class="jd-filters-bar" aria-label="Filtre de période">
+        <div class="jd-field jd-field--period">
+          <label class="jd-label" for="dash-preset">Période d'affichage</label>
+          <select
+            id="dash-preset"
+            class="jd-control"
+            [value]="datePreset()"
+            (change)="onPresetChange($event)"
+          >
+            <option value="today">Aujourd'hui</option>
+            <option value="yesterday">Hier</option>
+            <option value="this_week">Cette semaine</option>
+            <option value="this_month">Ce mois</option>
+            <option value="last_month">Mois précédent</option>
+            <option value="this_year">Cette année</option>
+            <option value="all">Toutes les périodes</option>
+            <option value="custom">Personnalisé</option>
+          </select>
+        </div>
+
+        @if (datePreset() === 'custom') {
+          <div class="jd-field">
+            <label class="jd-label" for="dash-from">Du</label>
+            <input
+              id="dash-from"
+              type="date"
+              class="jd-control"
+              [value]="dateFrom()"
+              (change)="onDateChange('from', $event)"
+            />
+          </div>
+          <div class="jd-field">
+            <label class="jd-label" for="dash-to">Au</label>
+            <input
+              id="dash-to"
+              type="date"
+              class="jd-control"
+              [value]="dateTo()"
+              (change)="onDateChange('to', $event)"
+            />
+          </div>
+        }
+      </section>
 
       @if (loading()) {
         <div class="jd-state-box" role="status" aria-live="polite">
@@ -187,32 +326,36 @@ import { PageHeaderComponent } from '../../shared/page-header';
         }
 
         <div class="jd-kpi-grid">
+          <!-- 1. SOLDE GLOBAL (TOUJOURS LE VRAI SOLDE) -->
           <article class="jd-kpi jd-kpi--featured">
-            <span class="jd-kpi__label">Solde actuel</span>
-            <strong class="jd-kpi__value">{{ formatAmount(summary()?.balance) }} FCFA</strong>
-            <span class="jd-kpi__meta">Calculé par le serveur (dépôts − retraits)</span>
+            <span class="jd-kpi__label">Solde actuel (global)</span>
+            <strong class="jd-kpi__value">{{ formatAmount(globalSummary()?.balance) }} FCFA</strong>
+            <span class="jd-kpi__meta">Total toutes périodes (dépôts − retraits)</span>
           </article>
 
+          <!-- 2. DÉPÔTS DE LA PÉRIODE (CALCULÉ PAR ANGULAR) -->
           <article class="jd-kpi">
-            <span class="jd-kpi__label">Total des dépôts</span>
+            <span class="jd-kpi__label">Dépôts (période)</span>
             <strong class="jd-kpi__value jd-text-in">
-              {{ formatAmount(summary()?.total_deposits) }} FCFA
+              {{ formatAmount(periodSummary()?.total_deposits) }} FCFA
             </strong>
-            <span class="jd-kpi__meta">{{ summary()?.count_deposits ?? 0 }} dépôt(s)</span>
+            <span class="jd-kpi__meta">{{ periodSummary()?.count_deposits ?? 0 }} dépôt(s)</span>
           </article>
 
+          <!-- 3. RETRAITS DE LA PÉRIODE (CALCULÉ PAR ANGULAR) -->
           <article class="jd-kpi">
-            <span class="jd-kpi__label">Total des retraits</span>
+            <span class="jd-kpi__label">Retraits (période)</span>
             <strong class="jd-kpi__value jd-text-out">
-              {{ formatAmount(summary()?.total_withdrawals) }} FCFA
+              {{ formatAmount(periodSummary()?.total_withdrawals) }} FCFA
             </strong>
-            <span class="jd-kpi__meta">{{ summary()?.count_withdrawals ?? 0 }} retrait(s)</span>
+            <span class="jd-kpi__meta">{{ periodSummary()?.count_withdrawals ?? 0 }} retrait(s)</span>
           </article>
 
+          <!-- 4. RÉSULTAT NET DE LA PÉRIODE -->
           <article class="jd-kpi">
-            <span class="jd-kpi__label">Nombre d'opérations</span>
-            <strong class="jd-kpi__value">{{ totalOperationsCount() }}</strong>
-            <span class="jd-kpi__meta">Dépôts et retraits enregistrés</span>
+            <span class="jd-kpi__label">Résultat net (période)</span>
+            <strong class="jd-kpi__value">{{ netResultFormatted() }} FCFA</strong>
+            <span class="jd-kpi__meta">{{ totalOperationsCount() }} mouvement(s)</span>
           </article>
         </div>
 
@@ -225,7 +368,7 @@ import { PageHeaderComponent } from '../../shared/page-header';
           </div>
 
           @if (recentTransactions().length === 0) {
-            <p class="jd-empty">Aucune opération bancaire enregistrée pour le moment.</p>
+            <p class="jd-empty">Aucune opération bancaire enregistrée sur cette période.</p>
           } @else {
             <div class="jd-table-wrap">
               <table class="jd-table">
@@ -420,6 +563,45 @@ import { PageHeaderComponent } from '../../shared/page-header';
       color: #b91c1c;
     }
 
+    .jd-filters-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.85rem 1rem;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 0.9rem 1.15rem;
+      box-shadow: 0 1px 3px rgba(10, 42, 102, 0.04);
+    }
+
+    .jd-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.3rem;
+      min-width: 0;
+    }
+
+    .jd-field--period {
+      min-width: 15rem;
+    }
+
+    .jd-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .jd-control {
+      box-sizing: border-box;
+      padding: 0.48rem 0.65rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
+    }
+
     .jd-edit-form {
       border-top: 1px solid #e2e8f0;
       padding-top: 1rem;
@@ -434,32 +616,8 @@ import { PageHeaderComponent } from '../../shared/page-header';
       gap: 0.8rem 1rem;
     }
 
-    .jd-field {
-      display: flex;
-      flex-direction: column;
-      gap: 0.3rem;
-      min-width: 0;
-    }
-
     .jd-field--span2 {
       grid-column: span 2;
-    }
-
-    .jd-label {
-      font-size: 0.8rem;
-      font-weight: 600;
-      color: #0a2a66;
-    }
-
-    .jd-control {
-      width: 100%;
-      box-sizing: border-box;
-      padding: 0.5rem 0.7rem;
-      border: 1px solid #cbd5e1;
-      border-radius: 8px;
-      font-size: 0.88rem;
-      color: #0f172a;
-      background: #ffffff;
     }
 
     .jd-edit-actions {
@@ -716,9 +874,15 @@ export class BankingDashboardComponent implements OnInit {
     return Boolean(u?.is_superuser) || roleUpper === 'ADMIN' || roleUpper === 'SUPER_ADMIN';
   });
 
+  protected readonly datePreset = signal<DatePreset>('today');
+  protected readonly dateFrom = signal<string>(getTodayStr());
+  protected readonly dateTo = signal<string>(getTodayStr());
+
   protected readonly account = signal<BankAccount | null>(null);
-  protected readonly summary = signal<BankSummary | null>(null);
+  protected readonly globalSummary = signal<BankSummary | null>(null);
+  protected readonly periodSummary = signal<{ total_deposits: string, total_withdrawals: string, count_deposits: number, count_withdrawals: number } | null>(null);
   protected readonly recentTransactions = signal<BankTransaction[]>([]);
+  
   protected readonly loading = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
 
@@ -732,12 +896,40 @@ export class BankingDashboardComponent implements OnInit {
   protected readonly editIsActive = signal<boolean>(true);
 
   protected readonly totalOperationsCount = computed<number>(() => {
-    const s = this.summary();
+    const s = this.periodSummary();
     if (!s) return 0;
     return (s.count_deposits ?? 0) + (s.count_withdrawals ?? 0);
   });
 
+  protected readonly netResultFormatted = computed<string>(() => {
+    const s = this.periodSummary();
+    if (!s) return '0';
+    const inScaled = parseDecimalToScaled(s.total_deposits, 2);
+    const outScaled = parseDecimalToScaled(s.total_withdrawals, 2);
+    return formatScaled(inScaled - outScaled, 2);
+  });
+
   ngOnInit(): void {
+    this.loadDashboard();
+  }
+
+  protected onPresetChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as DatePreset;
+    this.datePreset.set(val);
+    
+    if (val !== 'custom') {
+      const { from, to } = computeDateRange(val);
+      this.dateFrom.set(from);
+      this.dateTo.set(to);
+    }
+    
+    this.loadDashboard();
+  }
+
+  protected onDateChange(type: 'from' | 'to', event: Event): void {
+    const val = (event.target as HTMLInputElement).value;
+    if (type === 'from') this.dateFrom.set(val);
+    else this.dateTo.set(val);
     this.loadDashboard();
   }
 
@@ -788,51 +980,92 @@ export class BankingDashboardComponent implements OnInit {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    let doneCount = 0;
+    let accountLoaded = false;
+    let globalLoaded = false;
+    let listLoaded = false;
     let hadError: string | null = null;
 
-    const finish = () => {
-      doneCount += 1;
-      if (doneCount >= 3) {
-        if (hadError && !this.summary() && !this.account()) {
+    const finishIfReady = () => {
+      if (accountLoaded && globalLoaded && listLoaded) {
+        if (hadError && !this.account() && !this.globalSummary() && this.recentTransactions().length === 0) {
           this.errorMsg.set(hadError);
         }
         this.loading.set(false);
       }
     };
 
+    // 1. COMPTE BANCAIRE
     this.bankingApi.getAccount().subscribe({
       next: (acc) => {
         this.account.set(acc);
-        finish();
+        accountLoaded = true;
+        finishIfReady();
       },
       error: (err: ApiError) => {
-        hadError = err?.message || 'Erreur lors du chargement du compte bancaire.';
-        finish();
+        hadError = err?.message || 'Erreur lors du chargement du compte.';
+        accountLoaded = true;
+        finishIfReady();
       },
     });
 
+    // 2. SOLDE GLOBAL (SANS FILTRE)
     this.bankingApi.getSummary().subscribe({
       next: (sum) => {
-        this.summary.set(sum);
-        finish();
+        this.globalSummary.set(sum);
+        globalLoaded = true;
+        finishIfReady();
       },
       error: (err: ApiError) => {
-        hadError = err?.message || 'Erreur lors du chargement de la synthèse bancaire.';
-        finish();
+        hadError = err?.message || 'Erreur lors du chargement du solde global.';
+        globalLoaded = true;
+        finishIfReady();
       },
     });
 
+    // 3. TRANSACTIONS DE LA PÉRIODE (CALCUL DES TOTAUX)
     this.bankingApi
-      .listTransactions({ ordering: '-created_at', page: 1, page_size: 10 })
+      .listTransactions({ 
+        date_from: this.dateFrom(), 
+        date_to: this.dateTo(),
+        ordering: '-created_at', 
+        page: 1, 
+        page_size: 100 
+      })
       .subscribe({
         next: (res) => {
-          this.recentTransactions.set(res.results ?? []);
-          finish();
+          const txs = res.results ?? [];
+          this.recentTransactions.set(txs);
+
+          let totalDep = 0n;
+          let totalWit = 0n;
+          let countDep = 0;
+          let countWit = 0;
+
+          for (const tx of txs) {
+            const amt = parseDecimalToScaled(tx.amount, 2);
+            if (tx.direction === 'DEPOSIT') {
+              totalDep += amt;
+              countDep++;
+            } else if (tx.direction === 'WITHDRAWAL') {
+              totalWit += amt;
+              countWit++;
+            }
+          }
+
+          this.periodSummary.set({
+            total_deposits: formatScaled(totalDep, 2),
+            total_withdrawals: formatScaled(totalWit, 2),
+            count_deposits: countDep,
+            count_withdrawals: countWit,
+          });
+
+          listLoaded = true;
+          finishIfReady();
         },
         error: (err: ApiError) => {
-          hadError = err?.message || 'Erreur lors du chargement des mouvements récents.';
-          finish();
+          hadError = err?.message || 'Erreur lors du chargement des mouvements.';
+          listLoaded = true;
+          finishIfReady();
         },
       });
   }
