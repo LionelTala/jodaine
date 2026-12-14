@@ -111,15 +111,22 @@ CACHES = {
     }
 }
 
+# --- Reverse proxy (LWS / Passenger) ---
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 # --- Sessions (cookie sessionid) ---
 SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SAMESITE = "None"
+SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_AGE = 7200
 SESSION_SAVE_EVERY_REQUEST = False
+SESSION_COOKIE_DOMAIN = ".jodaine-africa.com"
 
 # --- CSRF (cookie csrftoken) ---
 CSRF_COOKIE_HTTPONLY = True
-CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "None"
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_DOMAIN = ".jodaine-africa.com"
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=["http://localhost:4200"])
 
 # --- CORS ---
