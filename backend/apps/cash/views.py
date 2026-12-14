@@ -103,7 +103,6 @@ class EntryCreateSerializer(serializers.Serializer):
     amount = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.01"),
     )
-    payment_method = serializers.ChoiceField(choices=CashMovement.PaymentMethod.choices)
     description = serializers.CharField(required=False, allow_blank=True, default="")
 
 
@@ -111,7 +110,6 @@ class ExpenseCreateSerializer(serializers.Serializer):
     amount = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=Decimal("0.01"),
     )
-    payment_method = serializers.ChoiceField(choices=CashMovement.PaymentMethod.choices)
     expense_category = serializers.ChoiceField(choices=CashMovement.ExpenseCategory.choices)
     description = serializers.CharField(required=False, allow_blank=True, default="")
 
@@ -203,7 +201,6 @@ def entry_create_view(request):
     try:
         m = services.create_entry(
             amount=ser.validated_data["amount"],
-            payment_method=ser.validated_data["payment_method"],
             description=ser.validated_data.get("description", ""),
             actor=request.user,
             attachment=attachment,
@@ -236,7 +233,6 @@ def expense_create_view(request):
     try:
         m = services.create_expense(
             amount=ser.validated_data["amount"],
-            payment_method=ser.validated_data["payment_method"],
             expense_category=ser.validated_data["expense_category"],
             description=ser.validated_data.get("description", ""),
             actor=request.user,

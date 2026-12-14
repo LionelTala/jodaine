@@ -33,13 +33,7 @@ def _paginate(request, items):
     return count, page, page_size, items[start:start + page_size]
 
 
-class OrderLineInputSerializer(serializers.Serializer):
-    product = serializers.IntegerField()
-    quantity_packs = serializers.IntegerField(min_value=1)
 
-
-class OrderPdfSerializer(serializers.Serializer):
-    lines = OrderLineInputSerializer(many=True, allow_empty=False)
 
 
 def _audit(action, actor, request, target_label, details):
@@ -52,39 +46,6 @@ def _audit(action, actor, request, target_label, details):
         target=None, target_label=(target_label or "")[:150],
         ip_address=ip, user_agent=ua, details=details or {},
     )
-
-
-@api_view(["GET"])
-def suggestions_view(request):
-    _require(request, "procurement.view")
-
-    try:
-        horizon = int(request.query_params.get("horizon", constants.DEFAULT_HORIZON))
-    except (TypeError, ValueError):
-        horizon = constants.DEFAULT_HORIZON
-    if horizon not in constants.HORIZON_DAYS:
-        raise ApiError("validation_error", 400)
-
-    search = (request.query_params.get("search") or "").strip()
-    packaging_type = request.query_params.get("packaging_type")
-    priority = request.query_params.get("priority")
-
-    suggestions, history_days = services.build_suggestions(
-        horizon=horizon,
-        search=search or None,
-        packaging_type=packaging_type,
-        priority_filter=priority,
-    )
-
-    count, page, page_size, rows = _paginate(request, suggestions)
-    return Response({
-        "count": count,
-        "page": page,
-        "page_size": page_size,
-        "horizon": horizon,
-        "history_days": history_days,
-        "results": rows,
-    })
 
 
 @api_view(["POST"])
@@ -143,3 +104,48 @@ def order_pdf_view(request):
         },
     )
     return response
+
+
+class OrderLineInputSerializer(serializers.Serializer):
+    product = serializers.IntegerField()
+    quantity_packs = serializers.IntegerField(min_value=1)
+
+
+class OrderPdfSerializer(serializers.Serializer):
+    lines = OrderLineInputSerializer(many=True, allow_empty=False)
+
+
+@api_view(["GET"])
+def suggestions_view(request):
+    _require(request, "procurement.view")
+
+    try:
+        horizon = int(request.query_params.get("horizon", constants.DEFAULT_HORIZON))
+    except (TypeError, ValueError):
+        horizon = constants.DEFAULT_HORIZON
+    if horizon not in constants.HORIZON_DAYS:
+        raise ApiError("validation_error", 400)
+
+    search = (request.query_params.get("search") or "").strip()
+    packaging_type = request.query_params.get("packaging_type")
+    priority = request.query_params.get("priority")
+
+    suggestions, history_days = services.build_suggestions(
+        horizon=horizon,
+        search=search or None,
+        packaging_type=packaging_type,
+        priority_filter=priority,
+    )
+
+    count, page, page_size, rows = _paginate(request, suggestions)
+    return Response({
+        "count": count,
+        "page": page,
+        "page_size": page_size,
+        "horizon": horizon,
+        "history_days": history_days,
+        "results": rows,
+    })
+
+
+

@@ -141,14 +141,7 @@ def cancel_order(order_id, reason, actor):
         except empties_services.EmptyError as exc:
             raise OrderError(f"Erreur emballages : {exc.message}", field="empties")
 
-        # 3. Remboursement caisse
-        from apps.cash import services as cash_services
-        try:
-            cash_services.create_cancel_entry(order, reason, actor)
-        except Exception as exc:
-            raise OrderError(f"Erreur caisse : {exc}", field="cash")
-
-        # 4. Changer le statut de la commande
+        # 3. Changer le statut de la commande
         order.status = Order.Status.CANCELLED
         order.payment_status = Order.PaymentStatus.REFUNDED
         order.save() # Le save() a été modifié pour autoriser cette transition
@@ -325,12 +318,6 @@ def create_order(data, actor):
                 },
             )
 
-            # 5) Entrée de caisse automatique (origin=ORDER, direction=IN)
-            from apps.cash import services as cash_services
-            try:
-                cash_services.create_order_entry(order, actor)
-            except Exception as exc:
-                raise OrderError(f"Erreur caisse : {exc}", field="cash")
     except OrderError:
         raise
     except Exception as exc:

@@ -25,14 +25,12 @@ def _next_reference(year, direction):
     return f"CAI-{direction}-{year}-{seq.last_value:06d}"
 
 
-def create_entry(amount, payment_method, description, actor, attachment=None):
-    """Crée une entrée de caisse manuelle (origin=MANUAL, direction=IN)."""
+def create_entry(amount, description, actor, attachment=None):
+    """Crée une entrée de caisse manuelle (payment_method=CASH forcé)."""
     from django.utils import timezone
 
     if amount is None or Decimal(amount) <= 0:
         raise CashError("Le montant doit être strictement positif.", field="amount")
-    if payment_method not in CashMovement.PaymentMethod.values:
-        raise CashError("Moyen de paiement invalide.", field="payment_method")
 
     now = timezone.now()
     with transaction.atomic():
@@ -41,8 +39,8 @@ def create_entry(amount, payment_method, description, actor, attachment=None):
             reference=reference,
             direction=CashMovement.Direction.IN,
             amount=Decimal(amount),
-            payment_method=payment_method,
-            description=(description or "").strip(),
+            payment_method=CashMovement.PaymentMethod.CASH,
+            description=(description or "").strip() or "Entrée manuelle",
             origin=CashMovement.Origin.MANUAL,
             order=None,
             attachment=attachment,
@@ -50,15 +48,12 @@ def create_entry(amount, payment_method, description, actor, attachment=None):
         )
 
 
-def create_expense(amount, payment_method, expense_category, description, actor,
-                   attachment=None):
-    """Crée une dépense (origin=MANUAL, direction=OUT)."""
+def create_expense(amount, expense_category, description, actor, attachment=None):
+    """Crée une dépense (payment_method=CASH forcé)."""
     from django.utils import timezone
 
     if amount is None or Decimal(amount) <= 0:
         raise CashError("Le montant doit être strictement positif.", field="amount")
-    if payment_method not in CashMovement.PaymentMethod.values:
-        raise CashError("Moyen de paiement invalide.", field="payment_method")
     if expense_category not in CashMovement.ExpenseCategory.values:
         raise CashError("Catégorie de dépense invalide.", field="expense_category")
 
@@ -69,9 +64,9 @@ def create_expense(amount, payment_method, expense_category, description, actor,
             reference=reference,
             direction=CashMovement.Direction.OUT,
             amount=Decimal(amount),
-            payment_method=payment_method,
+            payment_method=CashMovement.PaymentMethod.CASH,
             expense_category=expense_category,
-            description=(description or "").strip(),
+            description=(description or "").strip() or "Dépense diverse",
             origin=CashMovement.Origin.MANUAL,
             order=None,
             attachment=attachment,

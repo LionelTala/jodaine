@@ -39,4 +39,5 @@ urlpatterns = [
     path("empties/adjustments/", empty_views.adjustments_view, name="stock-empties-adjustments"),
     path("empties/counts/", empty_views.counts_view, name="stock-empties-counts"),
     path("empties/summary/", empty_views.summary_view, name="stock-empties-summary"),
+    path("empties/dashboard/", empty_views.dashboard_view, name="stock-empties-dashboard"),
 ]

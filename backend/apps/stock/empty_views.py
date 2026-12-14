@@ -210,26 +210,66 @@ def containers_view(request):
     return Response(_container_out(c), status=201)
 
 
-@api_view(["PATCH", "DELETE"])
+@api_view(["GET", "PATCH", "DELETE"])
 @parser_classes([JSONParser, FormParser, MultiPartParser])
 def container_detail_view(request, container_id):
-    _require(request, "stock.empties_view" if request.method == "GET" else "stock.empties_manage")
-    if request.method == "DELETE":
-        raise ApiError("method_not_allowed", 405)
+    if request.method == "GET":
+        _require(request, "stock.empties_view")
+        try:
+            c = ContainerType.objects.get(pk=container_id)
+        except ContainerType.DoesNotExist:
+            raise ApiError("not_found", 404)
+        return Response(_container_out(c))
+
+    if request.method == "PATCH":
+        _require(request, "stock.empties_manage")
+        if not _enforce_csrf(request):
+            return build_error("csrf_failed", 403)
+        try:
+            c = ContainerType.objects.get(pk=container_id)
+        except ContainerType.DoesNotExist:
+            raise ApiError("not_found", 404)
+        ser = ContainerPatchSerializer(data=request.data, partial=True)
+        if not ser.is_valid():
+            return build_error("validation_error", 400, errors=ser.errors)
+        try:
+            c = empties_services.update_container(c, ser.validated_data, request.user, request)
+        except empties_services.EmptyError as exc:
+            return build_error("validation_error", 400, errors={"detail": [exc.message]})
+        return Response(_container_out(c))
+
+    # DELETE
+    _require(request, "stock.empties_manage")
+    if not _enforce_csrf(request):
+        return build_error("csrf_failed", 403)
     try:
         c = ContainerType.objects.get(pk=container_id)
     except ContainerType.DoesNotExist:
         raise ApiError("not_found", 404)
-    if not _enforce_csrf(request):
-        return build_error("csrf_failed", 403)
-    ser = ContainerPatchSerializer(data=request.data, partial=True)
-    if not ser.is_valid():
-        return build_error("validation_error", 400, errors=ser.errors)
-    try:
-        c = empties_services.update_container(c, ser.validated_data, request.user, request)
-    except empties_services.EmptyError as exc:
-        return build_error("validation_error", 400, errors={"detail": [exc.message]})
-    return Response(_container_out(c))
+
+    from apps.stock.empties import EmptyCount, EmptyLevel, EmptyMovement, ProductContainer
+    blocks = []
+    if EmptyMovement.objects.filter(container_type=c).exists():
+        blocks.append("des mouvements d''emballages")
+    if EmptyCount.objects.filter(container_type=c).exists():
+        blocks.append("des comptages d''emballages")
+    if ProductContainer.objects.filter(container_type=c).exists():
+        blocks.append("des produits liés")
+    level = EmptyLevel.objects.filter(container_type=c).first()
+    if level and level.bottles != 0:
+        blocks.append(f"un solde de {level.bottles} bouteille(s) non nul")
+
+    if blocks:
+        return build_error(
+            "conflict", 409,
+            detail=(
+                "Impossible de supprimer ce contenant : il est utilisé par "
+                + ", ".join(blocks) + "."
+            ),
+        )
+
+    c.delete()
+    return Response(status=204)
 
 
 @api_view(["POST"])
@@ -422,6 +462,58 @@ def counts_view(request):
     except empties_services.EmptyError as exc:
         return build_error("validation_error", 400, errors={"detail": [exc.message]})
     return Response(_count_out(cnt), status=201)
+
+
+@api_view(["GET"])
+def dashboard_view(request):
+    """Dashboard des emballages vides : solde par marque avec estimation en casiers."""
+    _require(request, "stock.empties_view")
+    from apps.stock.empties import ContainerType, EmptyLevel, ProductContainer
+    from apps.catalog.products import Product
+
+    containers = ContainerType.objects.all().order_by("name")
+    results = []
+
+    for c in containers:
+        level = EmptyLevel.objects.filter(container_type=c).first()
+        bottles = level.bottles if level else 0
+
+        # Produits liés à cette marque
+        product_links = ProductContainer.objects.filter(
+            container_type=c,
+        ).select_related("product")
+        products = []
+        total_theoretical_packs = 0
+        basis = "Aucun produit lié"
+        max_packs = 0
+
+        for link in product_links:
+            p = link.product
+            upp = p.units_per_pack or 1
+            theoretical = bottles // upp if upp > 0 else 0
+            products.append({
+                "product_id": p.pk,
+                "reference": p.reference,
+                "name": p.name,
+                "volume_cl": p.volume_cl,
+                "units_per_pack": upp,
+                "theoretical_packs": theoretical,
+            })
+            if theoretical > max_packs:
+                max_packs = theoretical
+                basis = f"{p.name} ({upp} bouteilles/casier)"
+
+        results.append({
+            "container_id": c.pk,
+            "brand_name": c.name,
+            "is_active": c.is_active,
+            "total_empty_bottles": bottles,
+            "estimated_packs": max_packs,
+            "estimated_packs_basis": basis,
+            "products": products,
+        })
+
+    return Response({"containers": results})
 
 
 @api_view(["GET"])

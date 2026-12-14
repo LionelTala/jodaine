@@ -2,8 +2,6 @@
 import io
 import random
 import string
-from decimal import Decimal
-
 from django.http import FileResponse
 from django.utils import timezone
 from reportlab.lib import colors
@@ -52,10 +50,6 @@ def _styles():
     return styles
 
 
-def _fmt(amount):
-    return f"{amount:,.0f}".replace(",", " ") + " FCFA"
-
-
 def _ref():
     now = timezone.now()
     suffix = "".join(random.choices(string.ascii_uppercase + string.digits, k=4))
@@ -96,9 +90,7 @@ def _lines_table(lines, styles):
         Paragraph("Produit", styles["TableHeader"]),
         Paragraph("Marque", styles["TableHeader"]),
         Paragraph("Cond.", styles["TableHeader"]),
-        Paragraph("Qté", styles["TableHeader"]),
-        Paragraph("P.U. achat", styles["TableHeader"]),
-        Paragraph("Total", styles["TableHeader"]),
+        Paragraph("Qté (packs)", styles["TableHeader"]),
     ]
     rows = [header]
     for line in lines:
@@ -108,16 +100,14 @@ def _lines_table(lines, styles):
             Paragraph(line["brand"], styles["TableCell"]),
             Paragraph(line["pack_label"], styles["TableCell"]),
             Paragraph(str(line["quantity_packs"]), styles["TableCell"]),
-            Paragraph(_fmt(line["purchase_price_pack"]), styles["TableCell"]),
-            Paragraph(_fmt(line["line_total"]), styles["TableCell"]),
         ])
-    t = Table(rows, colWidths=[22 * mm, 40 * mm, 25 * mm, 18 * mm, 12 * mm, 25 * mm, 28 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[28 * mm, 64 * mm, 34 * mm, 24 * mm, 20 * mm], repeatRows=1)
     style = [
         ("BACKGROUND", (0, 0), (-1, 0), JODAINE_BLUE),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.lightgrey),
         ("BOX", (0, 0), (-1, -1), 0.5, JODAINE_BLUE),
-        ("ALIGN", (4, 0), (-1, -1), "RIGHT"),
+        ("ALIGN", (4, 0), (4, -1), "RIGHT"),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]
@@ -128,16 +118,17 @@ def _lines_table(lines, styles):
     return t
 
 
-def _totals(total, lines_count, styles):
+def _summary(total_packs, lines_count, styles):
     rows = [
-        [Paragraph(f"<b>Lignes</b> : {lines_count}", styles["NormalText"]), ""],
-        [Paragraph("<b>TOTAL GÉNÉRAL</b>", styles["GrandTotal"]),
-         Paragraph(_fmt(total), styles["GrandTotal"])],
+        [
+            Paragraph(f"<b>Lignes</b> : {lines_count}", styles["NormalText"]),
+            Paragraph(f"<b>Total packs</b> : {total_packs}", styles["GrandTotal"]),
+        ],
     ]
     t = Table(rows, colWidths=[80 * mm, 90 * mm])
     t.setStyle(TableStyle([
         ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
-        ("LINEABOVE", (0, 1), (-1, 1), 1, JODAINE_ORANGE),
+        ("LINEABOVE", (0, 0), (-1, 0), 1, JODAINE_ORANGE),
         ("TOPPADDING", (0, 0), (-1, -1), 4),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
@@ -149,7 +140,7 @@ def build_procurement_pdf(lines, generated_by):
     reference = _ref()
     now = timezone.now()
 
-    total_general = sum(Decimal(str(l["line_total"])) for l in lines)
+    total_packs = sum(int(l["quantity_packs"]) for l in lines)
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -166,7 +157,7 @@ def build_procurement_pdf(lines, generated_by):
     story.append(Spacer(1, 3 * mm))
     story.append(_lines_table(lines, styles))
     story.append(Spacer(1, 6 * mm))
-    story.append(_totals(total_general, len(lines), styles))
+    story.append(_summary(total_packs, len(lines), styles))
 
     meta = {
         "reference": reference,

@@ -23,6 +23,7 @@ ERROR_MESSAGES = {
     "method_not_allowed": "Méthode non autorisée.",
     "too_many_attempts": "Trop de tentatives. Réessayez dans quelques minutes.",
     "server_error": "Une erreur interne est survenue.",
+    "conflict": "L''opération est impossible dans l''état actuel.",
 }
 
 

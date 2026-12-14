@@ -73,10 +73,18 @@ def get_catalogue():
 
 
 def _extras_for(user):
+    """Retourne les codes de permissions supplémentaires, avec cache 5 min."""
+    from django.core.cache import cache
+    cache_key = f"user_perms_{user.pk}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
     from apps.accounts.models import UserPermission
-    return set(
+    perms = set(
         UserPermission.objects.filter(user=user).values_list("code", flat=True)
     )
+    cache.set(cache_key, perms, timeout=300)
+    return perms
 
 
 def effective_permissions(user):
