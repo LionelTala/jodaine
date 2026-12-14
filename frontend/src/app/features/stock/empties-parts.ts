@@ -14,8 +14,7 @@ export const EMPTIES_TABS: EmptiesTabItem[] = [
   { label: 'Soldes', route: '/stock/emballages', exact: true },
   { label: 'Mouvements', route: '/stock/emballages/mouvements', exact: false },
   { label: 'Comptages', route: '/stock/emballages/comptages', exact: false },
-  { label: 'Types de contenant', route: '/stock/emballages/types', exact: false },
-];
+ ];
 
 export function formatEmptiesDateFr(iso: string | null | undefined): string {
   if (!iso) return '—';

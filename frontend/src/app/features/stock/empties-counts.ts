@@ -1,8 +1,8 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 
 import {
+  EmptyDashboardContainer,
   EmptiesApiService,
-  EmptyContainerItem,
   EmptyCountItem,
   EmptyUserRef,
 } from '../../core/stock/empties.api';
@@ -24,16 +24,16 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       <div class="filters-card">
         <div class="filters-row">
           <div class="field">
-            <label class="label" for="cnt-container">Type de contenant</label>
+            <label class="label" for="cnt-container">Marque</label>
             <select
               id="cnt-container"
               class="input"
               [value]="containerFilter()"
               (change)="onContainerChange($event)"
             >
-              <option value="">Tous</option>
-              @for (c of containers(); track c.id) {
-                <option [value]="c.id">{{ c.name }}</option>
+              <option value="">Toutes</option>
+              @for (c of containers(); track c.container_id) {
+                <option [value]="c.container_id">{{ c.brand_name }}</option>
               }
             </select>
           </div>
@@ -69,7 +69,7 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
               <thead>
                 <tr>
                   <th>Date</th>
-                  <th>Type de contenant</th>
+                  <th>Marque</th>
                   <th>Théorique</th>
                   <th>Compté</th>
                   <th>Écart</th>
@@ -374,7 +374,7 @@ export class EmptiesCountsComponent implements OnInit {
   protected readonly formatDate = formatEmptiesDateFr;
   protected readonly formatUser = formatCounterUser;
 
-  protected readonly containers = signal<EmptyContainerItem[]>([]);
+  protected readonly containers = signal<EmptyDashboardContainer[]>([]);
   protected readonly containerFilter = signal<string>('');
   protected readonly withVariance = signal<boolean>(false);
   protected readonly page = signal<number>(1);
@@ -389,8 +389,8 @@ export class EmptiesCountsComponent implements OnInit {
   );
 
   ngOnInit(): void {
-    this.api.listContainers().subscribe({
-      next: (list) => this.containers.set(list ?? []),
+    this.api.getDashboard().subscribe({
+      next: (res) => this.containers.set(res?.containers ?? []),
     });
     this.loadCounts();
   }

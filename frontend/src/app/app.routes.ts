@@ -124,13 +124,13 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/stock/empties-counts').then((m) => m.EmptiesCountsComponent),
       },
-      {
-        path: 'stock/emballages/types',
-        canActivate: [permissionGuard('stock.empties_view')],
-        data: { breadcrumb: 'Types de contenant', emptiesTab: 'Types de contenant' },
-        loadComponent: () =>
-          import('./features/stock/empties-containers').then((m) => m.EmptiesContainersComponent),
-      },
+      // {
+      //   path: 'stock/emballages/types',
+      //   canActivate: [permissionGuard('stock.empties_view')],
+      //   data: { breadcrumb: 'Types de contenant', emptiesTab: 'Types de contenant' },
+      //   loadComponent: () =>
+      //     import('./features/stock/empties-containers').then((m) => m.EmptiesContainersComponent),
+      // },
       {
         path: 'clients',
         canActivate: [permissionGuard('customers.view')],

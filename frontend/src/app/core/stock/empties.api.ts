@@ -4,37 +4,32 @@ import { Observable, catchError, map, throwError } from 'rxjs';
 import { toApiError } from '../models/api-error.model';
 import { ApiService } from '../services/api.service';
 
-export interface EmptyContainerRef {
-  id: number | string;
+// --- Nouvelle structure : par marque (ContainerType) ---
+
+export interface EmptyDashboardProduct {
+  product_id: number | string;
+  reference: string;
   name: string;
-  is_active?: boolean;
+  volume_cl: number | null;
+  units_per_pack: number;
+  theoretical_packs: number;
 }
 
-export interface EmptyProductRef {
-  id: number | string;
-  reference?: string | null;
-  name: string;
-  empty_return_required?: boolean;
+export interface EmptyDashboardContainer {
+  container_id: number | string;
+  brand_name: string;
+  is_active: boolean;
+  total_empty_bottles: number;
+  estimated_packs: number;
+  estimated_packs_basis: string;
+  products: EmptyDashboardProduct[];
 }
 
-export interface EmptyUserRef {
-  id: number | string;
-  username: string;
-  display_name?: string | null;
+export interface EmptyDashboardResponse {
+  containers: EmptyDashboardContainer[];
 }
 
-export interface EmptyLevelItem {
-  container: EmptyContainerRef;
-  products: EmptyProductRef[];
-  bottles: number;
-  last_movement_at: string | null;
-}
-
-export interface EmptySummary {
-  container_types: number;
-  total_bottles: number;
-  counts_with_variance_last_30_days: number;
-}
+// --- Mouvements et comptages (inchangés) ---
 
 export type EmptyMovementKind =
   | 'OPENING'
@@ -45,13 +40,19 @@ export type EmptyMovementKind =
   | 'ADJUSTMENT_OUT'
   | 'CORRECTION';
 
+export interface EmptyUserRef {
+  id: number | string;
+  username: string;
+  display_name?: string | null;
+}
+
 export interface EmptyMovementItem {
   id: number | string;
   created_at: string;
   kind: EmptyMovementKind;
   kind_label?: string;
-  container: EmptyContainerRef;
-  product: EmptyProductRef | null;
+  container: { id: number | string; name: string };
+  product: { id: number | string; reference?: string | null; name: string } | null;
   bottles_delta: number;
   balance_after: number;
   reason?: string | null;
@@ -64,7 +65,7 @@ export interface EmptyMovementItem {
 
 export interface EmptyCountItem {
   id: number | string;
-  container: EmptyContainerRef;
+  container: { id: number | string; name: string };
   theoretical_bottles: number;
   counted_bottles: number;
   variance_bottles: number;
@@ -75,24 +76,11 @@ export interface EmptyCountItem {
   counted_at: string;
 }
 
-export interface EmptyContainerItem {
-  id: number | string;
-  name: string;
-  is_active: boolean;
-  products: EmptyProductRef[];
-}
-
 export interface PaginatedResponse<T> {
   count: number;
   page: number;
   page_size: number;
   results: T[];
-}
-
-export interface LevelsQuery {
-  search?: string;
-  page?: number;
-  page_size?: number;
 }
 
 export interface MovementsQuery {
@@ -145,27 +133,6 @@ export interface CreateCountPayload {
   justification?: string;
 }
 
-export interface CreateContainerPayload {
-  name: string;
-}
-
-export interface UpdateContainerPayload {
-  name?: string;
-  is_active?: boolean;
-}
-
-export interface AssignProductsPayload {
-  products: Array<number | string>;
-}
-
-export interface CatalogProductSearchItem {
-  id: number | string;
-  reference?: string | null;
-  name: string;
-  empty_return_required?: boolean;
-  is_active?: boolean;
-}
-
 function normalizePaginated<T>(raw: unknown, fallbackPage = 1, fallbackSize = 10): PaginatedResponse<T> {
   if (Array.isArray(raw)) {
     return {
@@ -188,27 +155,10 @@ export class EmptiesApiService {
   private readonly api = inject(ApiService);
   private readonly base = 'stock/empties';
 
-  getSummary(): Observable<EmptySummary> {
+  getDashboard(): Observable<EmptyDashboardResponse> {
     return this.api
-      .get<EmptySummary>(`${this.base}/summary/`)
+      .get<EmptyDashboardResponse>(`${this.base}/dashboard/`)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
-  }
-
-  listLevels(query: LevelsQuery = {}): Observable<PaginatedResponse<EmptyLevelItem>> {
-    const params: Record<string, string | number> = {};
-    if (query.search && query.search.trim()) {
-      params['search'] = query.search.trim();
-    }
-    if (query.page) {
-      params['page'] = query.page;
-    }
-    if (query.page_size) {
-      params['page_size'] = query.page_size;
-    }
-    return this.api.get<unknown>(`${this.base}/levels/`, params).pipe(
-      map((res) => normalizePaginated<EmptyLevelItem>(res, query.page ?? 1, query.page_size ?? 10)),
-      catchError((err: unknown) => throwError(() => toApiError(err))),
-    );
   }
 
   listMovements(query: MovementsQuery = {}): Observable<PaginatedResponse<EmptyMovementItem>> {
@@ -294,54 +244,9 @@ export class EmptiesApiService {
       .post<EmptyCountItem>(`${this.base}/counts/`, payload)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
-
-  listContainers(): Observable<EmptyContainerItem[]> {
-    return this.api.get<unknown>(`${this.base}/containers/`).pipe(
-      map((raw) => {
-        if (Array.isArray(raw)) return raw as EmptyContainerItem[];
-        const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-        return Array.isArray(obj['results']) ? (obj['results'] as EmptyContainerItem[]) : [];
-      }),
-      catchError((err: unknown) => throwError(() => toApiError(err))),
-    );
-  }
-
-  createContainer(payload: CreateContainerPayload): Observable<EmptyContainerItem> {
-    return this.api
-      .post<EmptyContainerItem>(`${this.base}/containers/`, payload)
-      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
-  }
-
-  updateContainer(id: number | string, payload: UpdateContainerPayload): Observable<EmptyContainerItem> {
-    return this.api
-      .patch<EmptyContainerItem>(`${this.base}/containers/${id}/`, payload)
-      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
-  }
-
-  assignProducts(
-    id: number | string,
-    payload: AssignProductsPayload,
-  ): Observable<EmptyContainerItem> {
-    return this.api
-      .post<EmptyContainerItem>(`${this.base}/containers/${id}/assign/`, payload)
-      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
-  }
-
-  searchReturnableProducts(search: string): Observable<CatalogProductSearchItem[]> {
-    const params: Record<string, string | number> = {
-      search: search.trim(),
-      page_size: 50,
-    };
-    return this.api.get<unknown>('catalog/products/', params).pipe(
-      map((raw) => {
-        const list: CatalogProductSearchItem[] = Array.isArray(raw)
-          ? (raw as CatalogProductSearchItem[])
-          : Array.isArray((raw as Record<string, unknown>)?.['results'])
-            ? (((raw as Record<string, unknown>)['results']) as CatalogProductSearchItem[])
-            : [];
-        return list.filter((p) => Boolean(p.empty_return_required));
-      }),
-      catchError((err: unknown) => throwError(() => toApiError(err))),
-    );
-  }
+  deleteContainer(id: number | string): Observable<void> {
+  return this.api
+    .delete<void>(`${this.base}/containers/${id}/`)
+    .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
+}
 }

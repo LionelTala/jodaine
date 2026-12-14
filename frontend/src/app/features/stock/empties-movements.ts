@@ -4,8 +4,8 @@ import { Subscription } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
+  EmptyDashboardContainer,
   EmptiesApiService,
-  EmptyContainerItem,
   EmptyMovementItem,
   EmptyUserRef,
 } from '../../core/stock/empties.api';
@@ -34,16 +34,16 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       <div class="filters-card">
         <div class="filters-grid">
           <div class="field">
-            <label class="label" for="mov-container">Type de contenant</label>
+            <label class="label" for="mov-container">Marque</label>
             <select
               id="mov-container"
               class="input"
               [value]="containerFilter()"
               (change)="onContainerChange($event)"
             >
-              <option value="">Tous</option>
-              @for (c of containers(); track c.id) {
-                <option [value]="c.id">{{ c.name }}</option>
+              <option value="">Toutes</option>
+              @for (c of containers(); track c.container_id) {
+                <option [value]="c.container_id">{{ c.brand_name }}</option>
               }
             </select>
           </div>
@@ -110,7 +110,7 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
               <thead>
                 <tr>
                   <th>Date et heure</th>
-                  <th>Type de contenant</th>
+                  <th>Marque</th>
                   <th>Nature</th>
                   <th>Quantité</th>
                   <th>Solde après</th>
@@ -583,7 +583,7 @@ export class EmptiesMovementsComponent implements OnInit, OnDestroy {
     this.auth.hasPermission('stock.empties_manage'),
   );
 
-  protected readonly containers = signal<EmptyContainerItem[]>([]);
+  protected readonly containers = signal<EmptyDashboardContainer[]>([]);
   protected readonly containerFilter = signal<string>('');
   protected readonly kindFilter = signal<string>('');
   protected readonly dateFrom = signal<string>('');
@@ -607,8 +607,8 @@ export class EmptiesMovementsComponent implements OnInit, OnDestroy {
   private querySub?: Subscription;
 
   ngOnInit(): void {
-    this.api.listContainers().subscribe({
-      next: (list) => this.containers.set(list ?? []),
+    this.api.getDashboard().subscribe({
+      next: (res) => this.containers.set(res?.containers ?? []),
     });
 
     this.querySub = this.route.queryParamMap.subscribe((params) => {
