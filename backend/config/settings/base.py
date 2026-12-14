@@ -126,6 +126,14 @@ CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=["http://localho
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=["http://localhost:4200"])
 
+# Headers personnalisés autorisés (dont X-JA-CSRF-Retried pour le retry CSRF)
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = (
+    *default_headers,
+    "x-ja-csrf-retried",
+)
+
 # --- Limitation des tentatives ---
 AUTH_MAX_FAILURES = env.int("AUTH_MAX_FAILURES", default=5)
 AUTH_WINDOW_SECONDS = env.int("AUTH_WINDOW_SECONDS", default=900)
