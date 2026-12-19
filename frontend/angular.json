@@ -24,11 +24,7 @@
                 "input": "public"
               }
             ],
-            "styles": ["src/styles.css"],
-            "outputPath": {
-              "base": "../backend_laravel/public",
-              "browser": ""
-            }
+            "styles": ["src/styles.css"]
           },
           "configurations": {
             "production": {
@@ -44,14 +40,12 @@
                   "maximumError": "16kb"
                 }
               ],
-              "outputHashing": "all",
-              "deleteOutputPath": false
+              "outputHashing": "all"
             },
             "development": {
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true,
-              "outputPath": "dist/frontend",
               "fileReplacements": [
                 {
                   "replace": "src/environments/environment.ts",
