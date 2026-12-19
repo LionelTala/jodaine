@@ -219,8 +219,6 @@ class OrderService
             }
 
             $order = $this->recomputePaymentStatus($order);
-            // Entree de caisse automatique pour la vente
-            $this->cash->createOrderEntry($order, $userId);
             return $order->fresh(['customer', 'createdBy', 'paymentRecordedBy', 'lines.product', 'lines.emptyReturns.brand']);
         });
     }
@@ -332,8 +330,6 @@ class OrderService
             $order->payment_status = Order::PAYMENT_REFUNDED;
             $order->save();
 
-            // Depense compensatoire pour annuler l'entree de caisse
-            $this->cash->createCancelEntry($order, $reason, $userId);
 
             return $order->fresh(['customer', 'createdBy', 'paymentRecordedBy', 'lines.product', 'lines.emptyReturns.brand']);
         });
