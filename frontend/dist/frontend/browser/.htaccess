@@ -1,0 +1,12 @@
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  
+  # Si le fichier demandé existe, on le sert directement
+  RewriteRule ^index\.html$ - [L]
+  
+  # Si le fichier ou dossier demandé n'existe pas, on redirige vers index.html
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>
