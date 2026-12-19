@@ -1,12 +1,10 @@
-import { 
-  ChangeDetectionStrategy, 
+﻿import {ChangeDetectionStrategy, 
   Component, 
   OnInit, 
   computed, 
   inject, 
-  signal 
-} from '@angular/core';
-import { RouterLink } from '@angular/router';
+  signal, input} from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -18,6 +16,8 @@ import {
   formatCashDecimal,
 } from '../../core/cash/cash.api';
 import { ApiError } from '../../core/orders/orders.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { PageHeaderComponent } from '../../shared/page-header';
 
 // --- GESTION DES DATES ---
@@ -117,6 +117,24 @@ function formatScaled(scaled: bigint, scale = 2): string {
         subtitle="Suivi du solde global, des entrées, des dépenses et des dernières opérations."
       >
         <div actions class="jd-header-actions">
+          @if (showDepotSelector()) {
+            <div class="depot-selector">
+              <label class="depot-selector__label" for="dash-depot">Dépôt</label>
+              <select
+                id="dash-depot"
+                class="depot-selector__select"
+                [value]="currentDepotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
           <a routerLink="/caisse/operations" class="jd-btn-secondary">
             Liste des opérations
           </a>
@@ -184,7 +202,12 @@ function formatScaled(scaled: bigint, scale = 2): string {
         }
       </section>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="jd-state-box" role="status">
+          <p class="jd-state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="jd-state-desc">Utilisez le sélecteur « Dépôt » en haut de page.</p>
+        </div>
+      } @else if (loading()) {
         <div class="jd-state-box" role="status" aria-live="polite">
           <div class="jd-spinner" aria-hidden="true"></div>
           <p class="jd-state-title">Chargement de la caisse…</p>
@@ -343,6 +366,41 @@ function formatScaled(scaled: bigint, scale = 2): string {
       align-items: center;
       gap: 0.65rem;
       flex-wrap: wrap;
+    }
+
+    .depot-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .depot-selector__label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .depot-selector__select {
+      box-sizing: border-box;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .jd-btn-primary {
@@ -716,8 +774,25 @@ function formatScaled(scaled: bigint, scale = 2): string {
   `],
 })
 export class CashDashboardComponent implements OnInit {
+
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depots = signal<Depot[]>([]);
+  private readonly _currentDepotId = signal<number | null>(null);
+  protected readonly currentDepotId = this._currentDepotId.asReadonly();
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this._currentDepotId() === null,
+  );
+  readonly depotId = input<number | null>(null);
   private readonly cashApi = inject(CashApiService);
-  private readonly auth = inject(AuthService);
 
   protected readonly formatAmount = formatCashDecimal;
   protected readonly formatDate = formatCashDateTime;
@@ -808,7 +883,40 @@ export class CashDashboardComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.loadDashboard();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.subscribe((qp) => {
+      const raw = qp.get('depot');
+      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      this._currentDepotId.set(next);
+      if (this.needsDepot()) {
+        this.summary.set(null);
+        this.movementsSample.set([]);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+      this.loadDashboard();
+    });
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this._currentDepotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected onPresetChange(event: Event): void {
@@ -836,6 +944,8 @@ export class CashDashboardComponent implements OnInit {
     this.errorMsg.set(null);
 
     // On fait UN SEUL appel à l'API pour récupérer les mouvements de la période
+    if (this.needsDepot()) return;
+
     this.cashApi
       .listMovements({ 
         date_from: this.dateFrom(), 
@@ -843,7 +953,7 @@ export class CashDashboardComponent implements OnInit {
         ordering: '-created_at', 
         page: 1, 
         page_size: 100 
-      })
+      }, this._currentDepotId())
       .subscribe({
         next: (res) => {
           const movements = res.results ?? [];
@@ -887,3 +997,11 @@ export class CashDashboardComponent implements OnInit {
       });
   }
 }
+
+
+
+
+
+
+
+

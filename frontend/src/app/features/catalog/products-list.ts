@@ -1,11 +1,11 @@
-import { 
-  ChangeDetectionStrategy, 
-  Component, 
-  OnDestroy, 
-  OnInit, 
-  computed, 
-  inject, 
-  signal 
+import {
+  ChangeDetectionStrategy,
+  Component,
+  OnDestroy,
+  OnInit,
+  computed,
+  inject,
+  signal
 } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, debounceTime, distinctUntilChanged, takeUntil } from 'rxjs';
@@ -13,13 +13,16 @@ import { Subject, debounceTime, distinctUntilChanged, takeUntil } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import {
   BrandItem,
-  CatalogApiService,
+  CatalogService,
   CategoryItem,
   PackagingType,
   ProductListItem,
   ProductListQuery,
   SubcategoryItem,
+  isDepotMissing,
 } from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -80,6 +83,28 @@ const INITIAL_FILTERS: ProductsFilters = {
       </app-page-header>
 
       <section class="toolbar" aria-label="Recherche et filtres des produits">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="product-depot" class="field-label">Dépôt</label>
+            <select
+              id="product-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          </div>
+        }
+
         <div class="search-field">
           <label for="product-search" class="field-label">Recherche</label>
           <input
@@ -170,8 +195,12 @@ const INITIAL_FILTERS: ProductsFilters = {
         </div>
       </section>
 
-      @if (loading()) {
-        <!-- LE LOADER CIRCULAIRE ICI -->
+      @if (needsDepot()) {
+        <div class="state-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le filtre « Dépôt » ci-dessus.</p>
+        </div>
+      } @else if (loading()) {
         <div class="state-card" role="status" aria-live="polite">
           <div class="spinner" aria-hidden="true"></div>
           <p class="state-title">Chargement des produits…</p>
@@ -208,7 +237,10 @@ const INITIAL_FILTERS: ProductsFilters = {
                     <span class="ref-pill">{{ product.reference }}</span>
                   </td>
                   <td>
-                    <a [routerLink]="['/catalogue/produits', product.id]" class="product-link">
+                    <a
+                      [routerLink]="['/catalogue/produits', product.id]"
+                      class="product-link"
+                    >
                       {{ product.name }}
                     </a>
                   </td>
@@ -287,7 +319,10 @@ const INITIAL_FILTERS: ProductsFilters = {
                 <div>
                   <span class="ref-pill">{{ product.reference }}</span>
                   <h2 class="product-card__title">
-                    <a [routerLink]="['/catalogue/produits', product.id]" class="product-link">
+                    <a
+                      [routerLink]="['/catalogue/produits', product.id]"
+                      class="product-link"
+                    >
                       {{ product.name }}
                     </a>
                   </h2>
@@ -440,7 +475,7 @@ const INITIAL_FILTERS: ProductsFilters = {
 
     .toolbar {
       display: grid;
-      grid-template-columns: repeat(6, minmax(0, 1fr));
+      grid-template-columns: repeat(7, minmax(0, 1fr));
       gap: 0.85rem 1rem;
       background: var(--jd-card);
       border: 1px solid var(--jd-border);
@@ -451,6 +486,21 @@ const INITIAL_FILTERS: ProductsFilters = {
 
     .search-field {
       grid-column: span 2;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.52rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg);
+      border: 1px solid var(--jd-border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+      white-space: nowrap;
+      box-sizing: border-box;
+      width: 100%;
     }
 
     .field-label {
@@ -495,10 +545,6 @@ const INITIAL_FILTERS: ProductsFilters = {
       gap: 0.65rem;
     }
 
-    .state-card--error {
-      color: #b91c1c;
-    }
-
     .state-title {
       margin: 0;
       font-weight: 700;
@@ -506,7 +552,16 @@ const INITIAL_FILTERS: ProductsFilters = {
       color: var(--jd-navy);
     }
 
-    /* LE STYLE DU LOADER CIRCULAIRE */
+    .muted-text {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--jd-muted);
+    }
+
+    .state-card--error {
+      color: #b91c1c;
+    }
+
     .spinner {
       width: 26px;
       height: 26px;
@@ -821,8 +876,9 @@ const INITIAL_FILTERS: ProductsFilters = {
   `],
 })
 export class ProductsListComponent implements OnInit, OnDestroy {
-  private readonly catalogApi = inject(CatalogApiService);
-  private readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -831,6 +887,17 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   private readonly searchInput$ = new Subject<string>();
 
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   protected readonly products = signal<ProductListItem[]>([]);
   protected readonly categories = signal<CategoryItem[]>([]);
@@ -848,18 +915,32 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   protected readonly pendingDeactivate = signal<ProductListItem | null>(null);
   protected readonly togglingId = signal<number | string | null>(null);
 
+  private lastLoadedDepotId: number | null | undefined = undefined;
+
   ngOnInit(): void {
-    this.loadFilterOptions();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
 
     this.searchInput$
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
       .subscribe((term) => {
         this.filters.update(f => ({ ...f, search: term }));
         this.page.set(1);
-        this.syncQuery();
+        this.syncQuery({ page: 1 });
       });
 
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+
+      const depotChanged = this.lastLoadedDepotId !== nextDepotId;
+      this.depotId.set(nextDepotId);
+
       const qSearch = params.get('search') ?? '';
       const qCat = params.get('category') ?? '';
       const qSub = params.get('subcategory') ?? '';
@@ -881,7 +962,23 @@ export class ProductsListComponent implements OnInit, OnDestroy {
       });
       this.page.set(qPage);
 
+      if (this.needsDepot()) {
+        this.products.set([]);
+        this.categories.set([]);
+        this.brands.set([]);
+        this.subcategories.set([]);
+        this.totalCount.set(0);
+        this.loading.set(false);
+        this.loadError.set(null);
+        this.lastLoadedDepotId = nextDepotId;
+        return;
+      }
+
+      if (depotChanged) {
+        this.loadFilterOptions();
+      }
       this.loadSubcategoriesForFilter(qCat);
+
       this.loadProducts({
         search: qSearch,
         category: qCat,
@@ -892,6 +989,8 @@ export class ProductsListComponent implements OnInit, OnDestroy {
         page: qPage,
         page_size: this.pageSize(),
       });
+
+      this.lastLoadedDepotId = nextDepotId;
     });
   }
 
@@ -908,6 +1007,15 @@ export class ProductsListComponent implements OnInit, OnDestroy {
     return packagingType === 'CRATE';
   }
 
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    this.syncQuery({ page: 1, depot: valid });
+  }
+
   protected onSearchInput(event: Event): void {
     const input = event.target as HTMLInputElement;
     this.searchInput$.next(input.value);
@@ -919,49 +1027,45 @@ export class ProductsListComponent implements OnInit, OnDestroy {
     this.filters.update(f => ({ ...f, category: nextCat, subcategory: '' }));
     this.page.set(1);
     this.loadSubcategoriesForFilter(nextCat);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected onSubcategoryChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.filters.update(f => ({ ...f, subcategory: select.value }));
     this.page.set(1);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected onBrandChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.filters.update(f => ({ ...f, brand: select.value }));
     this.page.set(1);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected onStatusChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.filters.update(f => ({ ...f, status: select.value as StatusFilterValue }));
     this.page.set(1);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected onOrderingChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.filters.update(f => ({ ...f, ordering: select.value }));
     this.page.set(1);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected goToPage(nextPage: number): void {
-    if (nextPage < 1 || nextPage > this.totalPages()) {
-      return;
-    }
+    if (nextPage < 1 || nextPage > this.totalPages()) return;
     this.page.set(nextPage);
-    this.syncQuery();
+    this.syncQuery({ page: nextPage });
   }
 
   protected resolveBrandName(product: ProductListItem): string {
-    if (product.brand_name) {
-      return product.brand_name;
-    }
+    if (product.brand_name) return product.brand_name;
     if (typeof product.brand === 'object' && product.brand !== null && 'name' in product.brand) {
       return product.brand.name;
     }
@@ -970,9 +1074,7 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   protected resolveCategoryName(product: ProductListItem): string {
-    if (product.category_name) {
-      return product.category_name;
-    }
+    if (product.category_name) return product.category_name;
     if (
       typeof product.category === 'object' &&
       product.category !== null &&
@@ -985,45 +1087,33 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   protected resolvePackagingLabel(product: ProductListItem): string {
-    if (product.pack_label) {
-      return product.pack_label;
-    }
+    if (product.pack_label) return product.pack_label;
     return product.packaging_type === 'CRATE' ? 'Casier' : 'Carton';
   }
 
   protected formatPrice(value: number | string | null | undefined): string {
-    if (value === null || value === undefined || value === '') {
-      return '—';
-    }
+    if (value === null || value === undefined || value === '') return '—';
     const num = typeof value === 'number' ? value : Number(value);
-    if (Number.isNaN(num)) {
-      return String(value);
-    }
+    if (Number.isNaN(num)) return String(value);
     return `${new Intl.NumberFormat('fr-FR').format(num)} FCFA`;
   }
 
   protected requestDeactivate(product: ProductListItem): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.pendingDeactivate.set(product);
   }
 
   protected cancelDeactivate(): void {
-    if (this.togglingId() !== null) {
-      return;
-    }
+    if (this.togglingId() !== null) return;
     this.pendingDeactivate.set(null);
   }
 
   protected confirmDeactivate(): void {
     const target = this.pendingDeactivate();
-    if (!target || !this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!target || !this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(target.id);
-    this.catalogApi.updateProduct(target.id, { is_active: false }).subscribe({
+    this.catalogApi.updateProduct(target.id, { is_active: false }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.pendingDeactivate.set(null);
@@ -1038,12 +1128,10 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   protected activateProduct(product: ProductListItem): void {
-    if (!this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(product.id);
-    this.catalogApi.updateProduct(product.id, { is_active: true }).subscribe({
+    this.catalogApi.updateProduct(product.id, { is_active: true }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.toast.success('Produit activé.');
@@ -1056,39 +1144,33 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   private loadFilterOptions(): void {
-    this.catalogApi.listCategories().subscribe({
-      next: (cats) => {
-        this.categories.set(Array.isArray(cats) ? cats : []);
-      },
-      error: () => {
-        this.categories.set([]);
-      },
+    const depot = this.depotId();
+    this.catalogApi.listCategories({}, depot).subscribe({
+      next: (cats) => this.categories.set(Array.isArray(cats) ? cats : []),
+      error: () => this.categories.set([]),
     });
 
-    this.catalogApi.listBrands({ page: 1, page_size: 100 }).subscribe({
-      next: (res) => {
-        this.brands.set(res.results ?? []);
-      },
-      error: () => {
-        this.brands.set([]);
-      },
+    this.catalogApi.listBrands({ page: 1, page_size: 100 }, depot).subscribe({
+      next: (res) => this.brands.set(res.results ?? []),
+      error: () => this.brands.set([]),
     });
   }
 
   private loadSubcategoriesForFilter(categoryId: string): void {
-    const query = categoryId ? { category: categoryId } : {};
-    this.catalogApi.listSubcategories(query).subscribe({
-      next: (subs) => {
-        this.subcategories.set(Array.isArray(subs) ? subs : []);
-      },
-      error: () => {
-        this.subcategories.set([]);
-      },
+    if (!categoryId) {
+      this.subcategories.set([]);
+      return;
+    }
+    this.catalogApi.listSubcategories({ category: categoryId }, this.depotId()).subscribe({
+      next: (subs) => this.subcategories.set(Array.isArray(subs) ? subs : []),
+      error: () => this.subcategories.set([]),
     });
   }
 
-  private syncQuery(): void {
+  private syncQuery(overrides: { page?: number; depot?: number | null } = {}): void {
     const f = this.filters();
+    const nextPage = overrides.page ?? this.page();
+    const depotValue = overrides.depot !== undefined ? overrides.depot : this.depotId();
     const queryParams: Record<string, string | number | null> = {
       search: f.search || null,
       category: f.category || null,
@@ -1096,7 +1178,8 @@ export class ProductsListComponent implements OnInit, OnDestroy {
       brand: f.brand || null,
       is_active: f.status || null,
       ordering: f.ordering || null,
-      page: this.page() > 1 ? this.page() : null,
+      page: nextPage > 1 ? nextPage : null,
+      depot: depotValue !== null ? depotValue : null,
     };
 
     void this.router.navigate([], {
@@ -1107,6 +1190,7 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   private reloadCurrent(): void {
+    if (this.needsDepot()) return;
     const f = this.filters();
     this.loadProducts({
       search: f.search,
@@ -1121,10 +1205,12 @@ export class ProductsListComponent implements OnInit, OnDestroy {
   }
 
   private loadProducts(query: ProductListQuery): void {
+    if (this.needsDepot()) return;
+
     this.loading.set(true);
     this.loadError.set(null);
 
-    this.catalogApi.listProducts(query).subscribe({
+    this.catalogApi.listProducts(query, this.depotId()).subscribe({
       next: (res) => {
         this.products.set(res.results ?? []);
         this.totalCount.set(res.count ?? 0);
@@ -1135,7 +1221,11 @@ export class ProductsListComponent implements OnInit, OnDestroy {
         this.products.set([]);
         this.totalCount.set(0);
         this.loading.set(false);
-        this.loadError.set(err.message || 'Impossible de charger les produits.');
+        this.loadError.set(
+          isDepotMissing(err)
+            ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+            : err.message || 'Impossible de charger les produits.',
+        );
       },
     });
   }

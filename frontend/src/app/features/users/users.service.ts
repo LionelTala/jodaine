@@ -3,6 +3,7 @@ import { Observable, catchError, map, throwError } from 'rxjs';
 
 import { UserRole } from '../../core/auth/auth.service';
 import { toApiError } from '../../core/models/api-error.model';
+import { DepotRef } from '../../core/depots/depot.model';
 import { ApiService } from '../../core/services/api.service';
 
 export type EditableUserRole = 'ADMIN' | 'EMPLOYEE';
@@ -22,6 +23,8 @@ export interface UserListItem {
   last_name: string;
   email: string | null;
   role: UserRole;
+  depot_id?: number | null;
+  depot?: DepotRef | null;
   is_active: boolean;
   date_joined: string;
   last_login: string | null;
@@ -140,6 +143,12 @@ export class UsersService {
   deactivate(id: number | string): Observable<UserDetail> {
     return this.api
       .post<UserDetail>(`users/${id}/deactivate/`, {})
+      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
+  }
+
+  assignDepot(id: number | string, depotId: number | null): Observable<UserDetail> {
+    return this.api
+      .put<UserDetail>(`users/${id}/depot/`, { depot_id: depotId })
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 

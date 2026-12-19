@@ -1,8 +1,11 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+﻿import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, from, switchMap, throwError } from 'rxjs';
 
 import { ApiService } from '../services/api.service';
+
+export { isDepotMissing } from '../catalog/catalog.api';
+import { isDepotMissing } from '../catalog/catalog.api';
 
 export type CashDirection = 'IN' | 'OUT';
 
@@ -167,6 +170,33 @@ export class CashApiService {
   private readonly api = inject(ApiService);
   private readonly http = inject(HttpClient);
 
+  private normalizeDepotId(depotId: number | null | undefined): number | null {
+    if (depotId === null || depotId === undefined) return null;
+    const n = typeof depotId === 'number' ? depotId : Number(depotId);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  private withDepotParam(
+    depotId: number | null | undefined,
+    extra: Record<string, string | number | boolean> = {},
+  ): Record<string, string | number | boolean> {
+    const params: Record<string, string | number | boolean> = { ...extra };
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      params['depot'] = d;
+    }
+    return params;
+  }
+
+  private withDepotId<T extends object>(
+    depotId: number | null | undefined,
+    body: T,
+  ): T & { depot_id?: number } {
+    const d = this.normalizeDepotId(depotId);
+    if (d === null) return body;
+    return { ...body, depot_id: d };
+  }
+
   private buildFilterParams(
     query: CashMovementsQuery,
   ): Record<string, string | number | boolean> {
@@ -191,46 +221,53 @@ export class CashApiService {
     return params;
   }
 
-  private buildHttpParams(query: CashMovementsQuery): HttpParams {
+  private buildHttpParams(query: CashMovementsQuery, depotId?: number | null): HttpParams {
     let httpParams = new HttpParams();
-    const raw = this.buildFilterParams(query);
+    const raw = this.withDepotParam(depotId, this.buildFilterParams(query));
     for (const [key, val] of Object.entries(raw)) {
       httpParams = httpParams.set(key, String(val));
     }
     return httpParams;
   }
 
-  // --- MODIFICATION ICI ---
-  // Accepte maintenant les dates pour calculer le solde sur la période
-  getSummary(query: CashMovementsQuery = {}): Observable<CashSummary> {
+  getSummary(
+    query: CashMovementsQuery = {},
+    depotId?: number | null,
+  ): Observable<CashSummary> {
     return this.api.get<CashSummary>(
       'cash/summary/',
-      this.buildFilterParams(query)
+      this.withDepotParam(depotId, this.buildFilterParams(query)),
     );
   }
-  // ------------------------
 
-  listMovements(query: CashMovementsQuery = {}): Observable<CashPaginatedResponse> {
+  listMovements(
+    query: CashMovementsQuery = {},
+    depotId?: number | null,
+  ): Observable<CashPaginatedResponse> {
     return this.api.get<CashPaginatedResponse>(
       'cash/movements/',
-      this.buildFilterParams(query),
+      this.withDepotParam(depotId, this.buildFilterParams(query)),
     );
   }
 
-  getMovementById(id: number): Observable<CashMovement> {
-    return this.api.get<CashMovement>(`cash/movements/${id}/`);
+  getMovementById(id: number, depotId?: number | null): Observable<CashMovement> {
+    const params = this.withDepotParam(depotId);
+    return this.api.get<CashMovement>(`cash/movements/${id}/`, params);
   }
 
   cancelMovement(
     id: number,
     payload: CancelCashMovementPayload,
+    depotId?: number | null,
   ): Observable<CashMovement> {
-    return this.api.post<CashMovement>(`cash/movements/${id}/cancel/`, {
-      reason: payload.reason.trim(),
-    });
+    const body = this.withDepotId(depotId, { reason: payload.reason.trim() });
+    return this.api.post<CashMovement>(`cash/movements/${id}/cancel/`, body);
   }
 
-  createCashIn(payload: CreateCashInPayload): Observable<CashMovement> {
+  createCashIn(
+    payload: CreateCashInPayload,
+    depotId?: number | null,
+  ): Observable<CashMovement> {
     if (payload.attachment) {
       const fd = new FormData();
       fd.append('amount', payload.amount);
@@ -240,23 +277,34 @@ export class CashApiService {
       if (payload.date) {
         fd.append('date', payload.date);
       }
+      const d = this.normalizeDepotId(depotId);
+      if (d !== null) {
+        fd.append('depot_id', String(d));
+      }
       fd.append('attachment', payload.attachment, payload.attachment.name);
       return this.api.post<CashMovement>('cash/movements/in/', fd);
     }
 
-    const body: Record<string, string> = {
+    const baseBody: Record<string, string> = {
       amount: payload.amount,
     };
     if (payload.description !== undefined && payload.description.trim() !== '') {
-      body['description'] = payload.description.trim();
+      baseBody['description'] = payload.description.trim();
     }
     if (payload.date) {
-      body['date'] = payload.date;
+      baseBody['date'] = payload.date;
     }
-    return this.api.post<CashMovement>('cash/movements/in/', body);
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      baseBody['depot_id'] = String(d);
+    }
+    return this.api.post<CashMovement>('cash/movements/in/', baseBody);
   }
 
-  createCashOut(payload: CreateCashOutPayload): Observable<CashMovement> {
+  createCashOut(
+    payload: CreateCashOutPayload,
+    depotId?: number | null,
+  ): Observable<CashMovement> {
     if (payload.attachment) {
       const fd = new FormData();
       fd.append('amount', payload.amount);
@@ -267,21 +315,29 @@ export class CashApiService {
       if (payload.date) {
         fd.append('date', payload.date);
       }
+      const d = this.normalizeDepotId(depotId);
+      if (d !== null) {
+        fd.append('depot_id', String(d));
+      }
       fd.append('attachment', payload.attachment, payload.attachment.name);
       return this.api.post<CashMovement>('cash/movements/out/', fd);
     }
 
-    const body: Record<string, string> = {
+    const baseBody: Record<string, string> = {
       amount: payload.amount,
       expense_category: payload.expense_category,
     };
     if (payload.description !== undefined && payload.description.trim() !== '') {
-      body['description'] = payload.description.trim();
+      baseBody['description'] = payload.description.trim();
     }
     if (payload.date) {
-      body['date'] = payload.date;
+      baseBody['date'] = payload.date;
     }
-    return this.api.post<CashMovement>('cash/movements/out/', body);
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      baseBody['depot_id'] = String(d);
+    }
+    return this.api.post<CashMovement>('cash/movements/out/', baseBody);
   }
 
   private resolveApiEndpoint(relativePath: string): string {
@@ -298,23 +354,30 @@ export class CashApiService {
     }
     return `http://localhost:8000/api/v1/${cleanRel}`;
   }
- 
-  getAttachmentUrl(id: number): string {
-    return this.resolveApiEndpoint(`cash/movements/${id}/attachment/`);
-  }
-  
 
-  downloadReportPdf(query: CashMovementsQuery = {}): Observable<Blob> {
-    const params = this.buildHttpParams({
-      direction: query.direction,
-      payment_method: query.payment_method,
-      expense_category: query.expense_category,
-      origin: query.origin,
-      created_by: query.created_by,
-      date_from: query.date_from,
-      date_to: query.date_to,
-      search: query.search,
-    });
+  getAttachmentUrl(id: number, depotId?: number | null): string {
+    const base = this.resolveApiEndpoint(`cash/movements/${id}/attachment/`);
+    const d = this.normalizeDepotId(depotId);
+    return d !== null ? `${base}?depot=${d}` : base;
+  }
+
+  downloadReportPdf(
+    query: CashMovementsQuery = {},
+    depotId?: number | null,
+  ): Observable<Blob> {
+    const params = this.buildHttpParams(
+      {
+        direction: query.direction,
+        payment_method: query.payment_method,
+        expense_category: query.expense_category,
+        origin: query.origin,
+        created_by: query.created_by,
+        date_from: query.date_from,
+        date_to: query.date_to,
+        search: query.search,
+      },
+      depotId,
+    );
     const endpoint = this.resolveApiEndpoint('cash/report/pdf/');
     return this.http
       .get(endpoint, {

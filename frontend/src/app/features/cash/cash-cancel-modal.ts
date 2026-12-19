@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+﻿import { Component, computed, inject, input, output, signal } from '@angular/core';
 
 import {
   CashApiService,
@@ -358,6 +358,7 @@ export class CashCancelModalComponent {
   private readonly toast = inject(ToastService);
 
   readonly movement = input.required<CashMovement>();
+  readonly depotId = input<number | null>(null);
   readonly cancelled = output<CashMovement>();
   readonly close = output<void>();
 
@@ -402,7 +403,7 @@ export class CashCancelModalComponent {
     this.errorMsg.set(null);
     this.reasonError.set(null);
 
-    this.cashApi.cancelMovement(this.movement().id, { reason: trimmed }).subscribe({
+    this.cashApi.cancelMovement(this.movement().id, { reason: trimmed }, this.depotId()).subscribe({
       next: (counterOp) => {
         this.submitting.set(false);
         this.toast.success(
@@ -427,3 +428,4 @@ export class CashCancelModalComponent {
     });
   }
 }
+

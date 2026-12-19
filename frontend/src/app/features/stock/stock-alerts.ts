@@ -1,7 +1,11 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { StockApiService, StockLevelItem } from '../../core/stock/stock.api';
+import { StockApiService, StockLevelItem, isDepotMissing } from '../../core/stock/stock.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
 import { PageHeaderComponent } from '../../shared/page-header';
@@ -28,11 +32,38 @@ import {
         subtitle="Produits en rupture ou sous leur seuil d'alerte."
       />
 
-      @if (errorMsg()) {
-        <div class="alert-error" role="alert">{{ errorMsg() }}</div>
-      }
+      <div class="depot-bar">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="alert-depot" class="field-label">Dépôt</label>
+            <select
+              id="alert-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          </div>
+        }
+      </div>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="list-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
+        </div>
+      } @else if (errorMsg()) {
+        <div class="alert-error" role="alert">{{ errorMsg() }}</div>
+      } @else if (loading()) {
         <div class="list-card">
           <p class="muted-text">Chargement des alertes...</p>
         </div>
@@ -203,10 +234,43 @@ import {
     </section>
   `,
   styles: [`
-    .stock-alerts {
-      display: flex;
-      flex-direction: column;
-      gap: 1.15rem;
+    .stock-alerts { display: flex; flex-direction: column; gap: 1.15rem; }
+
+    .depot-bar { display: flex; gap: 1rem; flex-wrap: wrap; }
+
+    .filter-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 14rem; }
+
+    .field-label { font-size: 0.78rem; font-weight: 600; color: var(--jd-muted, #5b6b82); }
+
+    .field-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
+    .state-title {
+      margin: 0 0 0.35rem;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy, #0a2a66);
     }
 
     .list-card {
@@ -216,17 +280,11 @@ import {
       padding: 1.15rem 1.35rem;
     }
 
-    .table-wrap {
-      overflow-x: auto;
-    }
+    .table-wrap { overflow-x: auto; }
 
-    .data-table {
-      width: 100%;
-      border-collapse: collapse;
-    }
+    .data-table { width: 100%; border-collapse: collapse; }
 
-    .data-table th,
-    .data-table td {
+    .data-table th, .data-table td {
       padding: 0.75rem 0.65rem;
       text-align: left;
       border-bottom: 1px solid var(--jd-border, #e3e8f0);
@@ -240,27 +298,11 @@ import {
       color: var(--jd-muted, #5b6b82);
     }
 
-    .prod-name {
-      font-weight: 700;
-      color: var(--jd-text, #1f2a44);
-    }
+    .prod-name { font-weight: 700; color: var(--jd-text, #1f2a44); }
+    .prod-meta { font-size: 0.8rem; color: var(--jd-muted, #5b6b82); }
 
-    .prod-meta {
-      font-size: 0.8rem;
-      color: var(--jd-muted, #5b6b82);
-    }
-
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-    }
-
-    .label {
-      font-size: 0.82rem;
-      font-weight: 600;
-      color: var(--jd-text, #1f2a44);
-    }
+    .field { display: flex; flex-direction: column; gap: 0.35rem; }
+    .label { font-size: 0.82rem; font-weight: 600; color: var(--jd-text, #1f2a44); }
 
     .input {
       width: 100%;
@@ -273,9 +315,7 @@ import {
       font-size: 0.88rem;
     }
 
-    .hint-text,
-    .muted-text,
-    .empty-text {
+    .hint-text, .muted-text, .empty-text {
       margin: 0;
       font-size: 0.85rem;
       color: var(--jd-muted, #5b6b82);
@@ -305,15 +345,8 @@ import {
       flex-wrap: wrap;
     }
 
-    .pagination-info {
-      font-size: 0.85rem;
-      color: var(--jd-muted, #5b6b82);
-    }
-
-    .pagination-btns {
-      display: flex;
-      gap: 0.5rem;
-    }
+    .pagination-info { font-size: 0.85rem; color: var(--jd-muted, #5b6b82); }
+    .pagination-btns { display: flex; gap: 0.5rem; }
 
     .btn-sm {
       padding: 0.35rem 0.7rem;
@@ -346,34 +379,11 @@ import {
       cursor: pointer;
     }
 
-    button:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
+    .modal-form { display: flex; flex-direction: column; gap: 0.9rem; }
+    .modal-subtitle { margin: 0; font-size: 0.88rem; color: var(--jd-muted, #5b6b82); }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 0.65rem; }
 
-    .modal-form {
-      display: flex;
-      flex-direction: column;
-      gap: 0.9rem;
-    }
-
-    .modal-subtitle {
-      margin: 0;
-      font-size: 0.88rem;
-      color: var(--jd-muted, #5b6b82);
-    }
-
-    .modal-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.65rem;
-    }
-
-    .cards-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
-    }
+    .cards-list { display: flex; flex-direction: column; gap: 0.75rem; }
 
     .mobile-card {
       background: var(--jd-card, #ffffff);
@@ -400,36 +410,40 @@ import {
       font-size: 0.85rem;
     }
 
-    .mobile-card-actions {
-      display: flex;
-      justify-content: flex-end;
-    }
-
-    .meta-label {
-      color: var(--jd-muted, #5b6b82);
-    }
-
-    .mobile-only {
-      display: none;
-    }
+    .mobile-card-actions { display: flex; justify-content: flex-end; }
+    .meta-label { color: var(--jd-muted, #5b6b82); }
+    .mobile-only { display: none; }
 
     @media (max-width: 767px) {
-      .desktop-only {
-        display: none;
-      }
-
-      .mobile-only {
-        display: flex;
-      }
+      .desktop-only { display: none; }
+      .mobile-only { display: flex; }
     }
+
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
   `],
 })
-export class StockAlertsComponent implements OnInit {
-  private readonly auth = inject(AuthService);
+export class StockAlertsComponent implements OnInit, OnDestroy {
+  protected readonly auth = inject(AuthService);
   private readonly stockApi = inject(StockApiService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly canSetThreshold = computed(() => this.auth.hasPermission('stock.thresholds'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   protected readonly page = signal<number>(1);
   protected readonly pageSize = signal<number>(10);
@@ -448,26 +462,71 @@ export class StockAlertsComponent implements OnInit {
   );
 
   ngOnInit(): void {
-    this.fetchAlerts();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
+      const parsedPage = Number(params.get('page') ?? '1');
+      const pageNum = Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+      this.page.set(pageNum);
+
+      if (this.needsDepot()) {
+        this.items.set([]);
+        this.totalCount.set(0);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+
+      this.fetchAlerts();
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected fetchAlerts(): void {
+    if (this.needsDepot()) return;
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    this.stockApi.listAlerts({ page: this.page(), page_size: this.pageSize() }).subscribe({
+    this.stockApi.listAlerts({ page: this.page(), page_size: this.pageSize() }, this.depotId()).subscribe({
       next: (res) => {
         this.items.set(res?.results ?? []);
         this.totalCount.set(res?.count ?? 0);
-        if (res?.page) {
-          this.page.set(res.page);
-        }
+        if (res?.page) this.page.set(res.page);
         this.loading.set(false);
       },
       error: (err: { message?: string; error?: { message?: string } }) => {
         this.loading.set(false);
         this.errorMsg.set(
-          err?.message ?? err?.error?.message ?? 'Impossible de charger les alertes.',
+          isDepotMissing(err as never)
+            ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+            : err?.message ?? err?.error?.message ?? 'Impossible de charger les alertes.',
         );
       },
     });
@@ -476,13 +535,15 @@ export class StockAlertsComponent implements OnInit {
   protected goToPage(targetPage: number): void {
     if (targetPage < 1 || targetPage > this.totalPages()) return;
     this.page.set(targetPage);
-    this.fetchAlerts();
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { page: targetPage > 1 ? targetPage : null },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected productMeta(row: StockLevelItem): string {
-    const parts = [row.product.reference, row.product.brand_name, row.product.volume_label].filter(
-      Boolean,
-    );
+    const parts = [row.product.reference, row.product.brand_name, row.product.volume_label].filter(Boolean);
     return parts.join(' · ');
   }
 
@@ -553,7 +614,7 @@ export class StockAlertsComponent implements OnInit {
     this.savingThreshold.set(true);
     this.thresholdError.set(null);
 
-    this.stockApi.setThreshold(target.product.id, payloadValue).subscribe({
+    this.stockApi.setThreshold(target.product.id, payloadValue, this.depotId()).subscribe({
       next: () => {
         this.savingThreshold.set(false);
         this.editingRow.set(null);
@@ -563,17 +624,10 @@ export class StockAlertsComponent implements OnInit {
       error: (err: {
         message?: string;
         errors?: Record<string, string[] | string> | null;
-        error?: {
-          message?: string;
-          errors?: Record<string, string[] | string> | null;
-          threshold_packs?: string[] | string;
-        };
+        error?: { message?: string; errors?: Record<string, string[] | string> | null; threshold_packs?: string[] | string };
       }) => {
         this.savingThreshold.set(false);
-        const fieldErr =
-          err?.errors?.['threshold_packs'] ??
-          err?.error?.errors?.['threshold_packs'] ??
-          err?.error?.['threshold_packs'];
+        const fieldErr = err?.errors?.['threshold_packs'] ?? err?.error?.errors?.['threshold_packs'] ?? err?.error?.['threshold_packs'];
         if (fieldErr) {
           this.thresholdError.set(Array.isArray(fieldErr) ? String(fieldErr[0]) : String(fieldErr));
           return;

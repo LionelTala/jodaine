@@ -1,4 +1,4 @@
-import { 
+﻿import { 
   ChangeDetectionStrategy, 
   Component, 
   OnInit, 
@@ -6,6 +6,8 @@ import {
   inject, 
   signal 
 } from '@angular/core';
+
+import { ActivatedRoute, Router } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -15,6 +17,8 @@ import {
   DashboardTopProduct,
 } from '../../core/dashboard/dashboard.api';
 import { ApiError } from '../../core/models/api-error.model';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 
 interface PeriodOption {
   code: DashboardPeriodCode;
@@ -37,6 +41,24 @@ const PERIOD_OPTIONS: PeriodOption[] = [
   template: `
     <section class="dash-section" aria-label="Tableau de bord">
       <div class="filter-bar">
+        @if (showDepotSelector()) {
+          <div class="depot-selector">
+            <label class="depot-selector__label" for="dash-depot">Dépôt</label>
+            <select
+              id="dash-depot"
+              class="depot-selector__select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">Tous les dépôts</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+        }
         <div class="period-buttons" role="group" aria-label="Période du tableau de bord">
           @for (opt of periodOptions; track opt.code) {
             <button
@@ -274,6 +296,42 @@ const PERIOD_OPTIONS: PeriodOption[] = [
       justify-content: space-between;
       gap: 0.85rem;
       box-shadow: 0 6px 20px -12px rgba(10, 42, 102, 0.1);
+    }
+
+    .depot-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .depot-selector__label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+    }
+
+    .depot-selector__select {
+      box-sizing: border-box;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid var(--jd-border);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text);
+      font-size: 0.85rem;
+      font-family: inherit;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
+      border-radius: 8px;
+      background: #f4f7fc;
+      border: 1px solid #e3e8f0;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+      white-space: nowrap;
     }
 
     .period-buttons {
@@ -593,15 +651,25 @@ const PERIOD_OPTIONS: PeriodOption[] = [
 })
 export class DashboardSummaryComponent implements OnInit {
   private readonly dashboardApi = inject(DashboardApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   protected readonly periodOptions = PERIOD_OPTIONS;
   
-  // --- MODIFICATION ICI : Par défaut sur 'today' au lieu de 'this_month' ---
   protected readonly selectedPeriod = signal<DashboardPeriodCode>('today');
   
   protected readonly dateFrom = signal<string>('');
   protected readonly dateTo = signal<string>('');
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
 
   protected readonly summary = signal<DashboardSummaryResponse | null>(null);
   protected readonly loading = signal<boolean>(true);
@@ -633,16 +701,51 @@ export class DashboardSummaryComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.fetchSummary();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.subscribe((qp) => {
+      const p = (qp.get('period') ?? 'today') as DashboardPeriodCode;
+      this.selectedPeriod.set(p);
+
+      this.dateFrom.set(qp.get('date_from') ?? '');
+      this.dateTo.set(qp.get('date_to') ?? '');
+
+      const rawDepot = qp.get('depot');
+      const parsed = rawDepot ? Number.parseInt(rawDepot, 10) : NaN;
+      this.depotId.set(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+
+      this.fetchSummary();
+    });
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected selectPeriod(code: DashboardPeriodCode): void {
-    this.selectedPeriod.set(code);
-    if (code !== 'custom') {
-      this.fetchSummary();
-    } else if (this.dateFrom() && this.dateTo()) {
-      this.fetchSummary();
-    }
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        period: code === 'today' ? null : code,
+        date_from: code === 'custom' ? (this.dateFrom() || null) : null,
+        date_to: code === 'custom' ? (this.dateTo() || null) : null,
+      },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected onDateFromInput(event: Event): void {
@@ -659,7 +762,15 @@ export class DashboardSummaryComponent implements OnInit {
       this.errorMessage.set('Veuillez sélectionner une date de début et une date de fin.');
       return;
     }
-    this.fetchSummary();
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        period: 'custom',
+        date_from: this.dateFrom(),
+        date_to: this.dateTo(),
+      },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected reload(): void {
@@ -714,11 +825,14 @@ export class DashboardSummaryComponent implements OnInit {
     this.errorMessage.set(null);
 
     const period = this.selectedPeriod();
+    const depotForApi =
+      this.showDepotSelector() && this.depotId() !== null ? this.depotId() : null;
     this.dashboardApi
       .getSummary({
         period,
         date_from: period === 'custom' ? this.dateFrom() : undefined,
         date_to: period === 'custom' ? this.dateTo() : undefined,
+        depot: depotForApi,
       })
       .subscribe({
         next: (res) => {
@@ -737,3 +851,5 @@ export class DashboardSummaryComponent implements OnInit {
       });
   }
 }
+
+

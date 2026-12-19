@@ -1,11 +1,17 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
 
+import { AuthService } from '../../core/auth/auth.service';
 import {
-  EmptyDashboardContainer,
+  EmptyDashboardBrand,
   EmptiesApiService,
   EmptyCountItem,
   EmptyUserRef,
+  isDepotMissing,
 } from '../../core/stock/empties.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { EmptiesShellHeaderComponent, formatEmptiesDateFr } from './empties-parts';
 
 function formatCounterUser(u: EmptyUserRef | string | null | undefined): string {
@@ -21,144 +27,173 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
     <section class="empties-page">
       <app-empties-shell-header />
 
-      <div class="filters-card">
-        <div class="filters-row">
-          <div class="field">
-            <label class="label" for="cnt-container">Marque</label>
+      <div class="depot-bar">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="cnt-depot" class="field-label">Dépôt</label>
             <select
-              id="cnt-container"
-              class="input"
-              [value]="containerFilter()"
-              (change)="onContainerChange($event)"
+              id="cnt-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
             >
-              <option value="">Toutes</option>
-              @for (c of containers(); track c.container_id) {
-                <option [value]="c.container_id">{{ c.brand_name }}</option>
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
               }
             </select>
           </div>
-
-          <label class="toggle-field" for="cnt-variance-toggle">
-            <input
-              id="cnt-variance-toggle"
-              type="checkbox"
-              [checked]="withVariance()"
-              (change)="onVarianceToggle($event)"
-            />
-            <span>Seulement les écarts</span>
-          </label>
-        </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          </div>
+        }
       </div>
 
-      @if (errorMsg()) {
-        <div class="alert-error" role="alert">{{ errorMsg() }}</div>
-      }
-
-      @if (loading()) {
-        <div class="list-card">
-          <p class="muted-text">Chargement des comptages...</p>
-        </div>
-      } @else if (counts().length === 0) {
-        <div class="list-card">
-          <p class="empty-text">Aucun comptage d’emballages vides trouvé.</p>
+      @if (needsDepot()) {
+        <div class="list-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
         </div>
       } @else {
-        <div class="list-card desktop-only">
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Date</th>
-                  <th>Marque</th>
-                  <th>Théorique</th>
-                  <th>Compté</th>
-                  <th>Écart</th>
-                  <th>Justification</th>
-                  <th>Auteur</th>
-                  <th>Ajustement lié</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of counts(); track row.id) {
-                  <tr>
-                    <td>{{ formatDate(row.counted_at) }}</td>
-                    <td class="container-name">{{ row.container.name }}</td>
-                    <td>{{ row.theoretical_bottles }}</td>
-                    <td>{{ row.counted_bottles }}</td>
-                    <td>
-                      <span class="var-badge" [class]="varianceClass(row.variance_bottles)">
-                        {{ row.variance_label }}
-                      </span>
-                    </td>
-                    <td>{{ row.justification || '—' }}</td>
-                    <td>{{ formatUser(row.counted_by) }}</td>
-                    <td>{{ adjustmentLinkLabel(row.movement) }}</td>
-                  </tr>
+        <div class="filters-card">
+          <div class="filters-row">
+            <div class="field">
+              <label class="label" for="cnt-brand">Marque</label>
+              <select
+                id="cnt-brand"
+                class="input"
+                [value]="brandFilter()"
+                (change)="onBrandChange($event)"
+              >
+                <option value="">Toutes</option>
+                @for (b of brands(); track b.brand.id) {
+                  <option [value]="b.brand.id">{{ b.brand.name }}</option>
                 }
-              </tbody>
-            </table>
+              </select>
+            </div>
+
+            <label class="toggle-field" for="cnt-variance-toggle">
+              <input
+                id="cnt-variance-toggle"
+                type="checkbox"
+                [checked]="withVariance()"
+                (change)="onVarianceToggle($event)"
+              />
+              <span>Seulement les écarts</span>
+            </label>
           </div>
         </div>
 
-        <div class="cards-list mobile-only">
-          @for (row of counts(); track row.id) {
-            <article class="mobile-card">
-              <div class="mobile-card-top">
-                <div>
-                  <div class="container-name">{{ row.container.name }}</div>
-                  <div class="sub-meta">{{ formatDate(row.counted_at) }}</div>
+        @if (errorMsg()) {
+          <div class="alert-error" role="alert">{{ errorMsg() }}</div>
+        } @else if (loading()) {
+          <div class="list-card">
+            <p class="muted-text">Chargement des comptages...</p>
+          </div>
+        } @else if (counts().length === 0) {
+          <div class="list-card">
+            <p class="empty-text">Aucun comptage d’emballages vides trouvé.</p>
+          </div>
+        } @else {
+          <div class="list-card desktop-only">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Marque</th>
+                    <th>Théorique</th>
+                    <th>Compté</th>
+                    <th>Écart</th>
+                    <th>Justification</th>
+                    <th>Auteur</th>
+                    <th>Ajustement lié</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (row of counts(); track row.id) {
+                    <tr>
+                      <td>{{ formatDate(row.counted_at) }}</td>
+                      <td class="brand-name">{{ row.brand.name }}</td>
+                      <td>{{ row.theoretical_bottles }}</td>
+                      <td>{{ row.counted_bottles }}</td>
+                      <td>
+                        <span class="var-badge" [class]="varianceClass(row.variance_bottles)">
+                          {{ row.variance_label }}
+                        </span>
+                      </td>
+                      <td>{{ row.justification || '—' }}</td>
+                      <td>{{ formatUser(row.counted_by) }}</td>
+                      <td>{{ adjustmentLinkLabel(row.movement) }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="cards-list mobile-only">
+            @for (row of counts(); track row.id) {
+              <article class="mobile-card">
+                <div class="mobile-card-top">
+                  <div>
+                    <div class="brand-name">{{ row.brand.name }}</div>
+                    <div class="sub-meta">{{ formatDate(row.counted_at) }}</div>
+                  </div>
+                  <span class="var-badge" [class]="varianceClass(row.variance_bottles)">
+                    {{ row.variance_label }}
+                  </span>
                 </div>
-                <span class="var-badge" [class]="varianceClass(row.variance_bottles)">
-                  {{ row.variance_label }}
-                </span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Théorique :</span>
-                <span>{{ row.theoretical_bottles }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Compté :</span>
-                <span>{{ row.counted_bottles }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Justification :</span>
-                <span>{{ row.justification || '—' }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Auteur :</span>
-                <span>{{ formatUser(row.counted_by) }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Ajustement lié :</span>
-                <span>{{ adjustmentLinkLabel(row.movement) }}</span>
-              </div>
-            </article>
-          }
-        </div>
-
-        <div class="pagination-bar">
-          <span class="pagination-info">
-            Page {{ page() }} sur {{ totalPages() }} ({{ totalCount() }} éléments)
-          </span>
-          <div class="pagination-btns">
-            <button
-              type="button"
-              class="btn-secondary"
-              [disabled]="page() <= 1"
-              (click)="goToPage(page() - 1)"
-            >
-              Précédent
-            </button>
-            <button
-              type="button"
-              class="btn-secondary"
-              [disabled]="page() >= totalPages()"
-              (click)="goToPage(page() + 1)"
-            >
-              Suivant
-            </button>
+                <div class="mobile-card-row">
+                  <span>Théorique :</span>
+                  <span>{{ row.theoretical_bottles }}</span>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Compté :</span>
+                  <span>{{ row.counted_bottles }}</span>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Justification :</span>
+                  <span>{{ row.justification || '—' }}</span>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Auteur :</span>
+                  <span>{{ formatUser(row.counted_by) }}</span>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Ajustement lié :</span>
+                  <span>{{ adjustmentLinkLabel(row.movement) }}</span>
+                </div>
+              </article>
+            }
           </div>
-        </div>
+
+          <div class="pagination-bar">
+            <span class="pagination-info">
+              Page {{ page() }} sur {{ totalPages() }} ({{ totalCount() }} éléments)
+            </span>
+            <div class="pagination-btns">
+              <button
+                type="button"
+                class="btn-secondary"
+                [disabled]="page() <= 1"
+                (click)="goToPage(page() - 1)"
+              >
+                Précédent
+              </button>
+              <button
+                type="button"
+                class="btn-secondary"
+                [disabled]="page() >= totalPages()"
+                (click)="goToPage(page() + 1)"
+              >
+                Suivant
+              </button>
+            </div>
+          </div>
+        }
       }
     </section>
   `,
@@ -169,8 +204,57 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       gap: 1.15rem;
     }
 
-    .filters-card,
-    .list-card {
+    .depot-bar {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .filter-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 14rem;
+    }
+
+    .field-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .field-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
+    .state-title {
+      margin: 0 0 0.35rem;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .filters-card, .list-card {
       background: var(--jd-card, #ffffff);
       border: 1px solid var(--jd-border, #e3e8f0);
       border-radius: 14px;
@@ -229,8 +313,7 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       border-collapse: collapse;
     }
 
-    .data-table th,
-    .data-table td {
+    .data-table th, .data-table td {
       padding: 0.75rem 0.65rem;
       text-align: left;
       border-bottom: 1px solid var(--jd-border, #e3e8f0);
@@ -245,7 +328,7 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       color: var(--jd-muted, #5b6b82);
     }
 
-    .container-name {
+    .brand-name {
       font-weight: 700;
       color: var(--jd-navy, #0a2a66);
     }
@@ -264,20 +347,9 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       white-space: nowrap;
     }
 
-    .var-pos {
-      background: #e6f6ec;
-      color: #166534;
-    }
-
-    .var-neg {
-      background: #fee2e2;
-      color: #991b1b;
-    }
-
-    .var-none {
-      background: #f1f5f9;
-      color: #475569;
-    }
+    .var-pos { background: #e6f6ec; color: #166534; }
+    .var-neg { background: #fee2e2; color: #991b1b; }
+    .var-none { background: #f1f5f9; color: #475569; }
 
     .btn-secondary {
       padding: 0.5rem 0.95rem;
@@ -303,8 +375,7 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       font-size: 0.875rem;
     }
 
-    .muted-text,
-    .empty-text {
+    .muted-text, .empty-text {
       margin: 0;
       font-size: 0.88rem;
       color: var(--jd-muted, #5b6b82);
@@ -344,8 +415,7 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       gap: 0.45rem;
     }
 
-    .mobile-card-top,
-    .mobile-card-row {
+    .mobile-card-top, .mobile-card-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -353,29 +423,39 @@ function formatCounterUser(u: EmptyUserRef | string | null | undefined): string 
       font-size: 0.84rem;
     }
 
-    .mobile-only {
-      display: none;
-    }
+    .mobile-only { display: none; }
 
     @media (max-width: 767px) {
-      .desktop-only {
-        display: none;
-      }
-
-      .mobile-only {
-        display: flex;
-      }
+      .desktop-only { display: none; }
+      .mobile-only { display: flex; }
     }
   `],
 })
-export class EmptiesCountsComponent implements OnInit {
+export class EmptiesCountsComponent implements OnInit, OnDestroy {
+  protected readonly auth = inject(AuthService);
   private readonly api = inject(EmptiesApiService);
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly formatDate = formatEmptiesDateFr;
   protected readonly formatUser = formatCounterUser;
 
-  protected readonly containers = signal<EmptyDashboardContainer[]>([]);
-  protected readonly containerFilter = signal<string>('');
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
+
+  protected readonly brands = signal<EmptyDashboardBrand[]>([]);
+  protected readonly brandFilter = signal<string>('');
   protected readonly withVariance = signal<boolean>(false);
   protected readonly page = signal<number>(1);
   protected readonly pageSize = signal<number>(10);
@@ -389,23 +469,74 @@ export class EmptiesCountsComponent implements OnInit {
   );
 
   ngOnInit(): void {
-    this.api.getDashboard().subscribe({
-      next: (res) => this.containers.set(res?.containers ?? []),
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
+      if (this.needsDepot()) {
+        this.brands.set([]);
+        this.counts.set([]);
+        this.totalCount.set(0);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+
+      this.loadBrands();
+      this.loadCounts();
     });
-    this.loadCounts();
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
+  }
+
+  private loadBrands(): void {
+    if (this.needsDepot()) return;
+    this.api.getDashboard(this.depotId()).subscribe({
+      next: (res) => this.brands.set(res?.brands ?? []),
+      error: () => this.brands.set([]),
+    });
   }
 
   protected loadCounts(): void {
+    if (this.needsDepot()) return;
     this.loading.set(true);
     this.errorMsg.set(null);
 
     this.api
-      .listCounts({
-        container: this.containerFilter() || undefined,
-        with_variance: this.withVariance(),
-        page: this.page(),
-        page_size: this.pageSize(),
-      })
+      .listCounts(
+        {
+          brand: this.brandFilter() || undefined,
+          with_variance: this.withVariance(),
+          page: this.page(),
+          page_size: this.pageSize(),
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (res) => {
           this.counts.set(res?.results ?? []);
@@ -416,14 +547,16 @@ export class EmptiesCountsComponent implements OnInit {
         error: (err: { message?: string; error?: { message?: string } }) => {
           this.loading.set(false);
           this.errorMsg.set(
-            err?.message ?? err?.error?.message ?? 'Impossible de charger les comptages.',
+            isDepotMissing(err as never)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err?.message ?? err?.error?.message ?? 'Impossible de charger les comptages.',
           );
         },
       });
   }
 
-  protected onContainerChange(event: Event): void {
-    this.containerFilter.set((event.target as HTMLSelectElement).value);
+  protected onBrandChange(event: Event): void {
+    this.brandFilter.set((event.target as HTMLSelectElement).value);
     this.page.set(1);
     this.loadCounts();
   }

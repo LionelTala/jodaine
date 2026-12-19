@@ -121,6 +121,58 @@ export class ProcurementCartService {
   clear(): void {
     this._lines.set([]);
   }
+
+  upsertFromProduct(
+    product: {
+      id: number;
+      reference: string;
+      name: string;
+      brand?: { id: number; name: string } | null;
+      packaging_type: 'CRATE' | 'CARTON';
+      packaging_type_label?: string;
+      units_per_pack: number;
+      purchase_price_pack?: number | string | null;
+    },
+    rawQuantityPacks: number,
+  ): { action: 'added' | 'updated'; quantityPacks: number } | null {
+    const qty = normalizePositiveIntegerPacks(rawQuantityPacks);
+    if (!qty) return null;
+
+    const price = Math.max(0, Math.round(Number(product.purchase_price_pack ?? 0) || 0));
+    let action: 'added' | 'updated' = 'added';
+
+    this._lines.update((current) => {
+      const idx = current.findIndex((l) => l.productId === product.id);
+      if (idx >= 0) {
+        action = 'updated';
+        const updated = [...current];
+        updated[idx] = {
+          ...updated[idx],
+          quantityPacks: qty,
+          unitPurchasePricePack: price,
+        };
+        return updated;
+      }
+      return [
+        ...current,
+        {
+          productId: product.id,
+          reference: product.reference,
+          name: product.name,
+          brand: product.brand ?? null,
+          packagingType: product.packaging_type,
+          packagingTypeLabel:
+            product.packaging_type_label ||
+            (product.packaging_type === 'CRATE' ? 'Casier' : 'Carton'),
+          unitsPerPack: product.units_per_pack,
+          quantityPacks: qty,
+          unitPurchasePricePack: price,
+        },
+      ];
+    });
+
+    return { action, quantityPacks: qty };
+  }
 }
 
 export function normalizePositiveIntegerPacks(value: unknown): number | null {
@@ -142,3 +194,4 @@ export function normalizePositiveIntegerPacks(value: unknown): number | null {
 
   return null;
 }
+

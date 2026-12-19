@@ -5,10 +5,13 @@ import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
-  CatalogApiService,
+  CatalogService,
   CategoryItem,
   PackagingType,
+  isDepotMissing,
 } from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -53,6 +56,28 @@ const CODE_REGEX = /^[A-Z]{2,4}$/;
       </app-page-header>
 
       <section class="toolbar" aria-label="Filtres des catégories">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="category-depot" class="field-label">Dépôt</label>
+            <select
+              id="category-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          </div>
+        }
+
         <div class="filter-field">
           <label for="category-status" class="field-label">Statut</label>
           <select
@@ -68,7 +93,12 @@ const CODE_REGEX = /^[A-Z]{2,4}$/;
         </div>
       </section>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="state-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le filtre « Dépôt » ci-dessus.</p>
+        </div>
+      } @else if (loading()) {
         <div class="state-card" role="status">Chargement des catégories…</div>
       } @else if (loadError(); as errMsg) {
         <div class="state-card state-card--error" role="alert">{{ errMsg }}</div>
@@ -403,6 +433,21 @@ const CODE_REGEX = /^[A-Z]{2,4}$/;
       min-width: 11rem;
     }
 
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg);
+      border: 1px solid var(--jd-border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+      white-space: nowrap;
+      box-sizing: border-box;
+      width: 100%;
+    }
+
     .form-field {
       margin-bottom: 1rem;
     }
@@ -499,6 +544,23 @@ const CODE_REGEX = /^[A-Z]{2,4}$/;
       text-align: center;
       color: var(--jd-muted);
       box-shadow: 0 6px 20px -12px rgba(10, 42, 102, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .state-title {
+      margin: 0;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy);
+    }
+
+    .muted-text {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--jd-muted);
     }
 
     .state-card--error {
@@ -775,8 +837,9 @@ const CODE_REGEX = /^[A-Z]{2,4}$/;
   `],
 })
 export class CategoriesComponent implements OnInit, OnDestroy {
-  private readonly catalogApi = inject(CatalogApiService);
-  private readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -785,6 +848,17 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   private readonly destroy$ = new Subject<void>();
 
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   protected readonly categories = signal<CategoryItem[]>([]);
   protected readonly loading = signal<boolean>(true);
@@ -810,11 +884,31 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
       const rawActive = params.get('is_active') ?? '';
       const qActive: StatusFilterValue =
         rawActive === 'true' || rawActive === 'false' ? rawActive : '';
       this.statusFilter.set(qActive);
+
+      if (this.needsDepot()) {
+        this.categories.set([]);
+        this.loading.set(false);
+        this.loadError.set(null);
+        return;
+      }
+
       this.loadCategories(qActive);
     });
   }
@@ -822,6 +916,19 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected onStatusChange(event: Event): void {
@@ -834,8 +941,6 @@ export class CategoriesComponent implements OnInit, OnDestroy {
       queryParams: { is_active: nextStatus || null },
       queryParamsHandling: 'merge',
     });
-
-    this.loadCategories(nextStatus);
   }
 
   protected onCodeInput(event: Event): void {
@@ -858,9 +963,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   protected openCreateModal(): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.serverErrors.set({});
     this.submitting.set(false);
     this.createForm.reset({
@@ -872,17 +975,13 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   protected closeCreateModal(): void {
-    if (this.submitting()) {
-      return;
-    }
+    if (this.submitting()) return;
     this.createModalOpen.set(false);
     this.serverErrors.set({});
   }
 
   protected openEditModal(category: CategoryItem): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.serverErrors.set({});
     this.submitting.set(false);
     this.editingCategory.set(category);
@@ -892,18 +991,14 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   protected closeEditModal(): void {
-    if (this.submitting()) {
-      return;
-    }
+    if (this.submitting()) return;
     this.editingCategory.set(null);
     this.serverErrors.set({});
   }
 
   protected createNameError(): string | null {
     const srv = this.serverErrors()['name'];
-    if (srv) {
-      return srv;
-    }
+    if (srv) return srv;
     const ctrl = this.createForm.controls.name;
     if (ctrl.touched && ctrl.hasError('required')) {
       return 'Le nom de la catégorie est obligatoire.';
@@ -913,9 +1008,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
 
   protected createCodeError(): string | null {
     const srv = this.serverErrors()['code'];
-    if (srv) {
-      return srv;
-    }
+    if (srv) return srv;
     const ctrl = this.createForm.controls.code;
     if (ctrl.touched && ctrl.hasError('required')) {
       return 'Le code est obligatoire.';
@@ -928,9 +1021,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
 
   protected createPackagingError(): string | null {
     const srv = this.serverErrors()['packaging_type'];
-    if (srv) {
-      return srv;
-    }
+    if (srv) return srv;
     const ctrl = this.createForm.controls.packaging_type;
     if (ctrl.touched && ctrl.hasError('required')) {
       return 'Le type de conditionnement est obligatoire.';
@@ -940,9 +1031,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
 
   protected editNameError(): string | null {
     const srv = this.serverErrors()['name'];
-    if (srv) {
-      return srv;
-    }
+    if (srv) return srv;
     const ctrl = this.editForm.controls.name;
     if (ctrl.touched && ctrl.hasError('required')) {
       return 'Le nom de la catégorie est obligatoire.';
@@ -951,9 +1040,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   protected submitCreate(): void {
-    if (!this.canManage() || this.submitting()) {
-      return;
-    }
+    if (!this.canManage() || this.submitting()) return;
 
     this.serverErrors.set({});
 
@@ -969,11 +1056,14 @@ export class CategoriesComponent implements OnInit, OnDestroy {
     this.submitting.set(true);
 
     this.catalogApi
-      .createCategory({
-        name: raw.name.trim(),
-        code: raw.code.trim().toUpperCase(),
-        packaging_type: raw.packaging_type,
-      })
+      .createCategory(
+        {
+          name: raw.name.trim(),
+          code: raw.code.trim().toUpperCase(),
+          packaging_type: raw.packaging_type,
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: () => {
           this.submitting.set(false);
@@ -983,6 +1073,10 @@ export class CategoriesComponent implements OnInit, OnDestroy {
         },
         error: (err: ApiError) => {
           this.submitting.set(false);
+          if (isDepotMissing(err)) {
+            this.serverErrors.set({});
+            return;
+          }
           this.applyServerErrors(err);
         },
       });
@@ -990,9 +1084,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
 
   protected submitEdit(): void {
     const current = this.editingCategory();
-    if (!current || !this.canManage() || this.submitting()) {
-      return;
-    }
+    if (!current || !this.canManage() || this.submitting()) return;
 
     this.serverErrors.set({});
 
@@ -1010,7 +1102,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
 
     this.submitting.set(true);
 
-    this.catalogApi.updateCategory(current.id, { name: nextName }).subscribe({
+    this.catalogApi.updateCategory(current.id, { name: nextName }, this.depotId()).subscribe({
       next: () => {
         this.submitting.set(false);
         this.editingCategory.set(null);
@@ -1019,33 +1111,31 @@ export class CategoriesComponent implements OnInit, OnDestroy {
       },
       error: (err: ApiError) => {
         this.submitting.set(false);
+        if (isDepotMissing(err)) {
+          this.serverErrors.set({});
+          return;
+        }
         this.applyServerErrors(err);
       },
     });
   }
 
   protected requestDeactivate(category: CategoryItem): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.pendingDeactivate.set(category);
   }
 
   protected cancelDeactivate(): void {
-    if (this.togglingId() !== null) {
-      return;
-    }
+    if (this.togglingId() !== null) return;
     this.pendingDeactivate.set(null);
   }
 
   protected confirmDeactivate(): void {
     const target = this.pendingDeactivate();
-    if (!target || !this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!target || !this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(target.id);
-    this.catalogApi.updateCategory(target.id, { is_active: false }).subscribe({
+    this.catalogApi.updateCategory(target.id, { is_active: false }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.pendingDeactivate.set(null);
@@ -1060,12 +1150,10 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   protected activateCategory(category: CategoryItem): void {
-    if (!this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(category.id);
-    this.catalogApi.updateCategory(category.id, { is_active: true }).subscribe({
+    this.catalogApi.updateCategory(category.id, { is_active: true }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.toast.success('Catégorie activée.');
@@ -1078,9 +1166,7 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   private applyServerErrors(err: ApiError): void {
-    if (!err.errors) {
-      return;
-    }
+    if (!err.errors) return;
     const mapped: Record<string, string> = {};
     for (const [key, messages] of Object.entries(err.errors)) {
       if (Array.isArray(messages) && messages.length > 0) {
@@ -1091,10 +1177,12 @@ export class CategoriesComponent implements OnInit, OnDestroy {
   }
 
   private loadCategories(isActive: StatusFilterValue): void {
+    if (this.needsDepot()) return;
+
     this.loading.set(true);
     this.loadError.set(null);
 
-    this.catalogApi.listCategories({ is_active: isActive }).subscribe({
+    this.catalogApi.listCategories({ is_active: isActive }, this.depotId()).subscribe({
       next: (list) => {
         this.categories.set(Array.isArray(list) ? list : []);
         this.loading.set(false);
@@ -1102,7 +1190,11 @@ export class CategoriesComponent implements OnInit, OnDestroy {
       error: (err: ApiError) => {
         this.categories.set([]);
         this.loading.set(false);
-        this.loadError.set(err.message || 'Impossible de charger les catégories.');
+        this.loadError.set(
+          isDepotMissing(err)
+            ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+            : err.message || 'Impossible de charger les catégories.',
+        );
       },
     });
   }

@@ -46,6 +46,41 @@
   gap: 0.85rem;
 }
 
+.depot-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.depot-selector__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ja-navy);
+}
+
+.depot-selector__select {
+  box-sizing: border-box;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 0.85rem;
+}
+
+.depot-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: #f4f7fc;
+  border: 1px solid #e3e8f0;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ja-navy);
+  white-space: nowrap;
+}
+
 .horizon-selector {
   display: flex;
   flex-wrap: wrap;
@@ -848,3 +883,4 @@
     transition: none;
   }
 }
+

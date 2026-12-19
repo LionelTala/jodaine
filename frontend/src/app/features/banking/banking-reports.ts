@@ -1,5 +1,8 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+﻿import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { AuthService } from '../../core/auth/auth.service';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 
 import {
   BankTransaction,
@@ -53,8 +56,36 @@ function formatCentsFromDecimalStrings(values: ReadonlyArray<string>): string {
         subtitle="Génération de relevés PDF conformes aux filtres sélectionnés (toutes opérations correspondantes)."
       >
         <div actions class="jd-header-actions">
-          <a routerLink="/banque" class="jd-btn-secondary">Tableau de bord</a>
-          <a routerLink="/banque/operations" class="jd-btn-secondary">
+          @if (showDepotSelector()) {
+            <div class="depot-selector">
+              <label class="depot-selector__label" for="br-depot">Dépôt</label>
+              <select
+                id="br-depot"
+                class="depot-selector__select"
+                [value]="depotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+          <a
+            routerLink="/banque"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
+            Tableau de bord
+          </a>
+          <a
+            routerLink="/banque/operations"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
             Liste des opérations
           </a>
           <button
@@ -67,6 +98,13 @@ function formatCentsFromDecimalStrings(values: ReadonlyArray<string>): string {
           </button>
         </div>
       </app-page-header>
+
+      @if (needsDepot()) {
+        <div class="jd-state-box" role="status">
+          <p class="jd-state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="jd-state-desc">Utilisez le sélecteur « Dépôt » en haut de page.</p>
+        </div>
+      }
 
       @if (pdfError(); as pErr) {
         <div class="jd-alert-error" role="alert">{{ pErr }}</div>
@@ -246,6 +284,41 @@ function formatCentsFromDecimalStrings(values: ReadonlyArray<string>): string {
       align-items: center;
       gap: 0.65rem;
       flex-wrap: wrap;
+    }
+
+    .depot-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .depot-selector__label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .depot-selector__select {
+      box-sizing: border-box;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
+      border-radius: 8px;
+      background: #f4f7fc;
+      border: 1px solid #e3e8f0;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #0a2a66;
+      white-space: nowrap;
     }
 
     .jd-btn-primary {
@@ -458,6 +531,21 @@ function formatCentsFromDecimalStrings(values: ReadonlyArray<string>): string {
 export class BankingReportsComponent implements OnInit {
   private readonly bankingApi = inject(BankingApiService);
   private readonly toast = inject(ToastService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   protected readonly formatDecimal = formatBankDecimal;
 
@@ -547,7 +635,40 @@ export class BankingReportsComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.refreshPreview();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.subscribe((qp) => {
+      const raw = qp.get('depot');
+      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      this.depotId.set(next);
+      if (this.needsDepot()) {
+        this.loadedTransactions.set([]);
+        this.matchedTotalCount.set(0);
+        this.loadingPreview.set(false);
+        this.previewError.set(null);
+        return;
+      }
+      this.refreshPreview();
+    });
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid },
+      queryParamsHandling: 'merge',
+    });
   }
 
   private currentQuery(): BankTransactionsQuery {
@@ -585,16 +706,20 @@ export class BankingReportsComponent implements OnInit {
   }
 
   protected refreshPreview(): void {
+    if (this.needsDepot()) return;
     this.loadingPreview.set(true);
     this.previewError.set(null);
 
     this.bankingApi
-      .listTransactions({
-        ...this.currentQuery(),
-        page: 1,
-        page_size: 100,
-        ordering: '-created_at',
-      })
+      .listTransactions(
+        {
+          ...this.currentQuery(),
+          page: 1,
+          page_size: 100,
+          ordering: '-created_at',
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (res) => {
           this.loadedTransactions.set(res.results ?? []);
@@ -612,10 +737,11 @@ export class BankingReportsComponent implements OnInit {
 
   protected onGeneratePdf(): void {
     if (this.generatingPdf()) return;
+    if (this.needsDepot()) return;
     this.generatingPdf.set(true);
     this.pdfError.set(null);
 
-    this.bankingApi.downloadReportPdf(this.currentQuery()).subscribe({
+    this.bankingApi.downloadReportPdf(this.currentQuery(), this.depotId()).subscribe({
       next: (blob) => {
         this.generatingPdf.set(false);
         if (!blob || blob.size === 0) {

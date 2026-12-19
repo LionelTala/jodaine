@@ -1,8 +1,11 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+﻿import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, from, switchMap, throwError } from 'rxjs';
 
 import { ApiService } from '../services/api.service';
+
+export { isDepotMissing } from '../catalog/catalog.api';
+import { isDepotMissing } from '../catalog/catalog.api';
 
 export type BankTransactionDirection = 'DEPOSIT' | 'WITHDRAWAL';
 
@@ -16,6 +19,7 @@ export type BankOrderingField =
 
 export interface BankAccount {
   id: number;
+  depot_id: number;
   bank_name: string;
   account_holder: string;
   account_number: string;
@@ -23,6 +27,21 @@ export interface BankAccount {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+}
+export interface BankAccountHistoryEntry {
+  id: number;
+  created_at: string;
+  actor: { id: number; username: string } | null;
+  changed_fields: string[];
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+}
+
+export interface BankAccountHistoryResponse {
+  results: BankAccountHistoryEntry[];
+  count: number;
+  page: number;
+  page_size: number;
 }
 
 export interface UpdateBankAccountPayload {
@@ -40,6 +59,7 @@ export interface BankUserRef {
 
 export interface BankTransaction {
   id: number;
+  depot_id: number;
   reference: string;
   direction: BankTransactionDirection;
   direction_label: string;
@@ -75,13 +95,13 @@ export interface CreateBankTransactionPayload {
   amount: string;
   description?: string;
   external_reference?: string;
-  attachment: File;
+  attachment?: File;
   date?: string;
 }
 
 export interface CancelBankTransactionPayload {
   reason: string;
-  attachment: File;
+  attachment?: File;
 }
 
 export interface BankTransactionsQuery {
@@ -125,6 +145,33 @@ export class BankingApiService {
   private readonly api = inject(ApiService);
   private readonly http = inject(HttpClient);
 
+  private normalizeDepotId(depotId: number | null | undefined): number | null {
+    if (depotId === null || depotId === undefined) return null;
+    const n = typeof depotId === 'number' ? depotId : Number(depotId);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  private withDepotParam(
+    depotId: number | null | undefined,
+    extra: Record<string, string | number | boolean> = {},
+  ): Record<string, string | number | boolean> {
+    const params: Record<string, string | number | boolean> = { ...extra };
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      params['depot'] = d;
+    }
+    return params;
+  }
+
+  private withDepotId<T extends object>(
+    depotId: number | null | undefined,
+    body: T,
+  ): T & { depot_id?: number } {
+    const d = this.normalizeDepotId(depotId);
+    if (d === null) return body;
+    return { ...body, depot_id: d };
+  }
+
   private buildFilterParams(
     query: BankTransactionsQuery,
   ): Record<string, string | number | boolean> {
@@ -149,9 +196,12 @@ export class BankingApiService {
     return params;
   }
 
-  private buildHttpParams(query: BankTransactionsQuery): HttpParams {
+  private buildHttpParams(
+    query: BankTransactionsQuery,
+    depotId?: number | null,
+  ): HttpParams {
     let httpParams = new HttpParams();
-    const raw = this.buildFilterParams(query);
+    const raw = this.withDepotParam(depotId, this.buildFilterParams(query));
     for (const [key, val] of Object.entries(raw)) {
       httpParams = httpParams.set(key, String(val));
     }
@@ -173,56 +223,66 @@ export class BankingApiService {
     return `/api/v1/${cleanRel}`;
   }
 
-  getAccount(): Observable<BankAccount> {
-    return this.api.get<BankAccount>('banking/account/');
+  getAccount(depotId?: number | null): Observable<BankAccount> {
+    const params = this.withDepotParam(depotId);
+    return this.api.get<BankAccount>('banking/account/', params);
   }
 
-  updateAccount(payload: UpdateBankAccountPayload): Observable<BankAccount> {
-    return this.api.patch<BankAccount>('banking/account/', payload);
+  updateAccount(
+    payload: UpdateBankAccountPayload,
+    depotId?: number | null,
+  ): Observable<BankAccount> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.patch<BankAccount>('banking/account/', body);
+  }
+  getAccountHistory(
+    depotId?: number | null,
+    query: { page?: number; page_size?: number } = {},
+  ): Observable<BankAccountHistoryResponse> {
+    const params = this.withDepotParam(depotId);
+    if (query.page !== undefined) {
+      params['page'] = query.page;
+    }
+    if (query.page_size !== undefined) {
+      params['page_size'] = query.page_size;
+    }
+    return this.api.get<BankAccountHistoryResponse>(
+      'banking/account/history/',
+      params,
+    );
   }
 
-    // Remplacer l'ancien getSummary par celui-ci :
-  getSummary(query: BankTransactionsQuery = {}): Observable<BankSummary> {
+  getSummary(
+    query: BankTransactionsQuery = {},
+    depotId?: number | null,
+  ): Observable<BankSummary> {
     return this.api.get<BankSummary>(
       'banking/summary/',
-      this.buildFilterParams(query)
+      this.withDepotParam(depotId, this.buildFilterParams(query)),
     );
   }
 
   listTransactions(
     query: BankTransactionsQuery = {},
+    depotId?: number | null,
   ): Observable<BankPaginatedResponse> {
     return this.api.get<BankPaginatedResponse>(
       'banking/transactions/',
-      this.buildFilterParams(query),
+      this.withDepotParam(depotId, this.buildFilterParams(query)),
     );
   }
 
-  getTransactionById(id: number): Observable<BankTransaction> {
-    return this.api.get<BankTransaction>(`banking/transactions/${id}/`);
+  getTransactionById(
+    id: number,
+    depotId?: number | null,
+  ): Observable<BankTransaction> {
+    const params = this.withDepotParam(depotId);
+    return this.api.get<BankTransaction>(`banking/transactions/${id}/`, params);
   }
 
-  createDeposit(payload: CreateBankTransactionPayload): Observable<BankTransaction> {
-    const fd = new FormData();
-    fd.append('amount', payload.amount);
-    if (payload.description !== undefined && payload.description.trim() !== '') {
-      fd.append('description', payload.description.trim());
-    }
-    if (
-      payload.external_reference !== undefined &&
-      payload.external_reference.trim() !== ''
-    ) {
-      fd.append('external_reference', payload.external_reference.trim());
-    }
-    if (payload.date && payload.date.trim() !== '') {
-      fd.append('date', payload.date.trim());
-    }
-    fd.append('attachment', payload.attachment, payload.attachment.name);
-    return this.api.post<BankTransaction>('banking/transactions/deposit/', fd);
-  }
-
-  createWithdrawal(
+  createDeposit(
     payload: CreateBankTransactionPayload,
+    depotId?: number | null,
   ): Observable<BankTransaction> {
     const fd = new FormData();
     fd.append('amount', payload.amount);
@@ -238,28 +298,73 @@ export class BankingApiService {
     if (payload.date && payload.date.trim() !== '') {
       fd.append('date', payload.date.trim());
     }
-    fd.append('attachment', payload.attachment, payload.attachment.name);
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      fd.append('depot_id', String(d));
+    }
+    if (payload.attachment) {
+      fd.append('attachment', payload.attachment, payload.attachment.name);
+    }
+    return this.api.post<BankTransaction>('banking/transactions/deposit/', fd);
+  }
+
+  createWithdrawal(
+    payload: CreateBankTransactionPayload,
+    depotId?: number | null,
+  ): Observable<BankTransaction> {
+    const fd = new FormData();
+    fd.append('amount', payload.amount);
+    if (payload.description !== undefined && payload.description.trim() !== '') {
+      fd.append('description', payload.description.trim());
+    }
+    if (
+      payload.external_reference !== undefined &&
+      payload.external_reference.trim() !== ''
+    ) {
+      fd.append('external_reference', payload.external_reference.trim());
+    }
+    if (payload.date && payload.date.trim() !== '') {
+      fd.append('date', payload.date.trim());
+    }
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      fd.append('depot_id', String(d));
+    }
+    if (payload.attachment) {
+      fd.append('attachment', payload.attachment, payload.attachment.name);
+    }
     return this.api.post<BankTransaction>('banking/transactions/withdrawal/', fd);
   }
 
   cancelTransaction(
     id: number,
     payload: CancelBankTransactionPayload,
+    depotId?: number | null,
   ): Observable<BankTransaction> {
     const fd = new FormData();
     fd.append('reason', payload.reason.trim());
-    fd.append('attachment', payload.attachment, payload.attachment.name);
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      fd.append('depot_id', String(d));
+    }
+    if (payload.attachment) {
+      fd.append('attachment', payload.attachment, payload.attachment.name);
+    }
     return this.api.post<BankTransaction>(`banking/transactions/${id}/cancel/`, fd);
   }
 
-  getAttachmentUrl(id: number): string {
-    return this.resolveApiEndpoint(`banking/transactions/${id}/attachment/`);
+  getAttachmentUrl(id: number, depotId?: number | null): string {
+    const base = this.resolveApiEndpoint(`banking/transactions/${id}/attachment/`);
+    const d = this.normalizeDepotId(depotId);
+    return d !== null ? `${base}?depot=${d}` : base;
   }
 
-  fetchAttachmentBlob(id: number): Observable<Blob> {
+  fetchAttachmentBlob(id: number, depotId?: number | null): Observable<Blob> {
     const endpoint = this.resolveApiEndpoint(`banking/transactions/${id}/attachment/`);
+    const params = this.withDepotParam(depotId);
     return this.http
       .get(endpoint, {
+        params,
         responseType: 'blob',
         withCredentials: true,
       })
@@ -300,15 +405,21 @@ export class BankingApiService {
       );
   }
 
-  downloadReportPdf(query: BankTransactionsQuery = {}): Observable<Blob> {
-    const params = this.buildHttpParams({
-      direction: query.direction,
-      created_by: query.created_by,
-      date_from: query.date_from,
-      date_to: query.date_to,
-      cancelled: query.cancelled,
-      search: query.search,
-    });
+  downloadReportPdf(
+    query: BankTransactionsQuery = {},
+    depotId?: number | null,
+  ): Observable<Blob> {
+    const params = this.buildHttpParams(
+      {
+        direction: query.direction,
+        created_by: query.created_by,
+        date_from: query.date_from,
+        date_to: query.date_to,
+        cancelled: query.cancelled,
+        search: query.search,
+      },
+      depotId,
+    );
     const endpoint = this.resolveApiEndpoint('banking/report/pdf/');
     return this.http
       .get(endpoint, {
@@ -347,3 +458,6 @@ export class BankingApiService {
       );
   }
 }
+
+
+

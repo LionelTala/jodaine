@@ -64,6 +64,16 @@ import { UserDetail, UsersService } from './users.service';
                 <dd>{{ u.email || 'Non renseignée' }}</dd>
               </div>
               <div>
+                <dt>Dépôt rattaché</dt>
+                <dd>
+                  @if (u.role === 'EMPLOYEE') {
+                    {{ u.depot ? (u.depot.code + ' — ' + u.depot.name) : 'Non assigné' }}
+                  } @else {
+                    — (Global)
+                  }
+                </dd>
+              </div>
+              <div>
                 <dt>Type de compte</dt>
                 <dd>
                   <span class="role-pill" [class]="'role-pill role-pill--' + u.role">

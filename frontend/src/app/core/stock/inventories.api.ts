@@ -1,7 +1,8 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
-import { Paginated } from '../catalog/catalog.api';
+import { AuthService } from '../auth/auth.service';
+import { Paginated, isDepotMissing } from '../catalog/catalog.api';
 import { ApiService } from '../services/api.service';
 
 export type InventoryStatus =
@@ -38,6 +39,7 @@ export interface InventorySummary {
 export interface InventoryItem {
   id: number | string;
   reference: string;
+  depot_id?: number | string | null;
   status: InventoryStatus;
   status_label: string;
   category?: InventoryCategoryRef | null;
@@ -94,6 +96,7 @@ export interface InventoryLineItem {
 export interface CreateInventoryPayload {
   category?: number | string | null;
   note?: string;
+  depot_id?: number;
 }
 
 export interface CountInventoryLinePayload {
@@ -121,40 +124,105 @@ export interface InventoryLinesQuery {
 
 type InvQueryParams = Record<string, string | number | boolean>;
 
+/**
+ * Service inventaires — multi-depot.
+ *
+ * Convention : `depotId?: number | null` en DERNIER argument des methodes de liste/creation.
+ *  - Les transitions (start, submit, validate, reopen, cancel) NE prennent PAS de depotId :
+ *    elles portent sur un inventaire deja identifie (le backend connait son depot).
+ *  - Le POST /stock/inventories recoit depot_id en body pour un ADMIN.
+ */
 @Injectable({ providedIn: 'root' })
 export class InventoriesApiService {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
 
-  listInventories(query: InventoriesListQuery = {}): Observable<Paginated<InventoryItem>> {
+  private normalizeDepotId(depotId: number | null | undefined): number | null {
+    if (depotId === null || depotId === undefined) return null;
+    const n = typeof depotId === 'number' ? depotId : Number(depotId);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+  }
+
+  private isAdminOrSuperAdmin(): boolean {
+    return this.auth.hasRole('ADMIN', 'SUPER_ADMIN');
+  }
+
+  private withDepotParam(
+    depotId: number | null | undefined,
+    extra?: InvQueryParams,
+  ): InvQueryParams {
     const params: InvQueryParams = {};
-    if (query.status) params['status'] = query.status;
-    if (query.page !== undefined) params['page'] = query.page;
-    if (query.page_size !== undefined) params['page_size'] = query.page_size;
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) params['depot'] = d;
+    if (extra) {
+      for (const [key, val] of Object.entries(extra)) {
+        if (val !== undefined && val !== null && val !== '') params[key] = val;
+      }
+    }
+    return params;
+  }
+
+  private withDepotId<T extends object>(
+    depotId: number | null | undefined,
+    body: T,
+  ): T {
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null && this.isAdminOrSuperAdmin()) {
+      return { ...body, depot_id: d };
+    }
+    return body;
+  }
+
+  // --- GET ---
+
+  listInventories(
+    query: InventoriesListQuery = {},
+    depotId?: number | null,
+  ): Observable<Paginated<InventoryItem>> {
+    const extra: InvQueryParams = {};
+    if (query.status) extra['status'] = query.status;
+    if (query.page !== undefined) extra['page'] = query.page;
+    if (query.page_size !== undefined) extra['page_size'] = query.page_size;
+
+    const params = this.withDepotParam(depotId, extra);
     return this.api.get<Paginated<InventoryItem>>('stock/inventories/', params);
   }
 
-  createInventory(payload: CreateInventoryPayload): Observable<InventoryItem> {
-    return this.api.post<InventoryItem>('stock/inventories/', payload);
-  }
-
-  getInventory(id: number | string): Observable<InventoryItem> {
-    return this.api.get<InventoryItem>(`stock/inventories/${id}/`);
+  getInventory(
+    id: number | string,
+    depotId?: number | null,
+  ): Observable<InventoryItem> {
+    const params = this.withDepotParam(depotId);
+    return this.api.get<InventoryItem>(`stock/inventories/${id}/`, params);
   }
 
   listLines(
     inventoryId: number | string,
     query: InventoryLinesQuery = {},
+    depotId?: number | null,
   ): Observable<Paginated<InventoryLineItem>> {
-    const params: InvQueryParams = {};
+    const extra: InvQueryParams = {};
     const search = query.search?.trim();
-    if (search) params['search'] = search;
-    if (query.state) params['state'] = query.state;
-    if (query.page !== undefined) params['page'] = query.page;
-    if (query.page_size !== undefined) params['page_size'] = query.page_size;
+    if (search) extra['search'] = search;
+    if (query.state) extra['state'] = query.state;
+    if (query.page !== undefined) extra['page'] = query.page;
+    if (query.page_size !== undefined) extra['page_size'] = query.page_size;
+
+    const params = this.withDepotParam(depotId, extra);
     return this.api.get<Paginated<InventoryLineItem>>(
       `stock/inventories/${inventoryId}/lines/`,
       params,
     );
+  }
+
+  // --- POST / PUT ---
+
+  createInventory(
+    payload: CreateInventoryPayload,
+    depotId?: number | null,
+  ): Observable<InventoryItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.post<InventoryItem>('stock/inventories/', body);
   }
 
   countLine(
@@ -214,3 +282,6 @@ export class InventoriesApiService {
     return this.api.post<InventoryItem>(`stock/inventories/${inventoryId}/cancel/`, payload);
   }
 }
+
+// Re-export
+export { isDepotMissing };

@@ -1,4 +1,4 @@
-import { Component, computed, inject, input, output, signal } from '@angular/core';
+﻿import { Component, computed, inject, input, output, signal } from '@angular/core';
 
 import {
   BankTransaction,
@@ -355,6 +355,7 @@ export class BankingCancelModalComponent {
   private readonly toast = inject(ToastService);
 
   readonly transaction = input.required<BankTransaction>();
+  readonly depotId = input<number | null>(null);
   readonly cancelledDone = output<BankTransaction>();
   readonly cancelledModal = output<void>();
 
@@ -447,10 +448,14 @@ export class BankingCancelModalComponent {
 
     this.submitting.set(true);
     this.bankingApi
-      .cancelTransaction(this.transaction().id, {
-        reason: trimmedReason,
-        attachment: file,
-      })
+      .cancelTransaction(
+        this.transaction().id,
+        {
+          reason: trimmedReason,
+          attachment: file,
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (counterOp) => {
           this.submitting.set(false);
@@ -468,9 +473,14 @@ export class BankingCancelModalComponent {
           if (errs['attachment']?.length) {
             this.attachmentError.set(errs['attachment'].join(' '));
           }
+          if (errs['depot']?.length || errs['depot_id']?.length) {
+            this.globalError.set(
+              'Veuillez sélectionner un dépôt pour annuler cette opération.',
+            );
+          }
           if (errs['detail']?.length) {
             this.globalError.set(errs['detail'].join(' '));
-          } else if (err?.message) {
+          } else if (err?.message && !errs['depot']?.length && !errs['depot_id']?.length) {
             this.globalError.set(err.message);
           }
         },

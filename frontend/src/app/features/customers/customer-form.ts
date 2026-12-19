@@ -1,5 +1,6 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
@@ -9,7 +10,10 @@ import {
   CustomerPatchPayload,
   CustomerType,
   CustomersApiService,
+  isDepotMissing,
 } from '../../core/customers/customers.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 import { PageHeaderComponent } from '../../shared/page-header';
 
@@ -27,6 +31,8 @@ const CUSTOMER_TYPE_CHOICES: CustomerTypeChoice[] = [
   { value: 'AUTRE', label: 'Autre' },
 ];
 
+const PHONE_REGEX = /^\+?[0-9][0-9\s\-]{4,28}[0-9]$/;
+
 type EditableField =
   | 'name'
   | 'customer_type'
@@ -36,7 +42,8 @@ type EditableField =
   | 'city'
   | 'district'
   | 'address'
-  | 'notes';
+  | 'notes'
+  | 'credit_limit';
 
 interface FormSnapshot {
   name: string;
@@ -48,6 +55,7 @@ interface FormSnapshot {
   district: string;
   address: string;
   notes: string;
+  credit_limit: number | null;
 }
 
 @Component({
@@ -63,9 +71,34 @@ interface FormSnapshot {
             : 'Enregistrez un nouveau client dans la base Jodaine Africa.'
         "
       >
-        <a actions [routerLink]="backLink()" class="btn-secondary">
-          Retour
-        </a>
+        <div actions class="header-actions">
+          @if (showDepotSelector() && !isEditMode()) {
+            <div class="depot-slot">
+              <label for="cf-depot" class="depot-label">Dépôt</label>
+              <select
+                id="cf-depot"
+                class="depot-select"
+                [value]="depotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (isEditMode() && existingDepot(); as prodDepot) {
+            <span class="depot-badge" title="Dépôt du client">
+              {{ prodDepot.code }} — {{ prodDepot.name }}
+            </span>
+          } @else if (!showDepotSelector() && auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+
+          <a [routerLink]="backLink()" [queryParams]="{ depot: depotId() ?? null }" class="btn-secondary">
+            Retour
+          </a>
+        </div>
       </app-page-header>
 
       @if (!canManage()) {
@@ -75,6 +108,11 @@ interface FormSnapshot {
             Vous ne disposez pas de la permission requise (<code>customers.manage</code>) pour créer ou modifier un client.
           </p>
           <a routerLink="/clients" class="btn-secondary">Retour à la liste</a>
+        </div>
+      } @else if (needsDepot()) {
+        <div class="state-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour créer un client.</p>
+          <p class="state-desc">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
         </div>
       } @else if (loadingInitial()) {
         <div class="state-card" role="status" aria-live="polite">
@@ -287,8 +325,33 @@ interface FormSnapshot {
             </div>
           </div>
 
+          <div class="form-section">
+            <h2 class="section-title">Crédit</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label class="label" for="cf-credit">
+                  Limite de crédit (FCFA) <span class="opt">(facultatif)</span>
+                </label>
+                <input
+                  id="cf-credit"
+                  type="text"
+                  inputmode="numeric"
+                  class="input"
+                  [class.input--invalid]="hasError('credit_limit')"
+                  [value]="creditLimitInput()"
+                  (input)="onCreditLimitInput($event)"
+                  placeholder="Vide = pas de limite"
+                />
+                <p class="hint-text">Dettes maximum autorisées pour ce client. Utilisé pour les paiements échelonnés.</p>
+                @for (msg of fieldErrors('credit_limit'); track msg) {
+                  <span class="field-error" role="alert">{{ msg }}</span>
+                }
+              </div>
+            </div>
+          </div>
+
           <div class="form-actions">
-            <a [routerLink]="backLink()" class="btn-secondary">
+            <a [routerLink]="backLink()" [queryParams]="{ depot: depotId() ?? null }" class="btn-secondary">
               Annuler
             </a>
             <button
@@ -313,6 +376,50 @@ interface FormSnapshot {
       flex-direction: column;
       gap: 1.25rem;
       max-width: 920px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: flex-end;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .depot-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 14rem;
+    }
+
+    .depot-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .depot-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .btn-primary-orange {
@@ -457,6 +564,12 @@ interface FormSnapshot {
       font-weight: 500;
     }
 
+    .hint-text {
+      margin: 0;
+      font-size: 0.78rem;
+      color: #64748b;
+    }
+
     .alert-banner {
       padding: 0.85rem 1rem;
       border-radius: 8px;
@@ -564,12 +677,15 @@ interface FormSnapshot {
     }
   `],
 })
-export class CustomerFormComponent implements OnInit {
+export class CustomerFormComponent implements OnInit, OnDestroy {
   private readonly customersApi = inject(CustomersApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly typeChoices = CUSTOMER_TYPE_CHOICES;
 
@@ -577,8 +693,29 @@ export class CustomerFormComponent implements OnInit {
     this.auth.hasPermission('customers.manage'),
   );
 
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+
   private readonly customerId = signal<number | null>(null);
   protected readonly isEditMode = computed<boolean>(() => this.customerId() !== null);
+  protected readonly existingCustomer = signal<CustomerItem | null>(null);
+  protected readonly existingDepot = computed(() => {
+    const c = this.existingCustomer();
+    if (!c || c.depot_id === null || c.depot_id === undefined) return null;
+    const id = Number(c.depot_id);
+    if (!Number.isFinite(id)) return null;
+    return this.depots().find((d) => Number(d.id) === id) ?? null;
+  });
+
+  protected readonly needsDepot = computed(
+    () => !this.isEditMode() && this.showDepotSelector() && this.depotId() === null,
+  );
+
   protected readonly backLink = computed<string | unknown[]>(() => {
     const id = this.customerId();
     return id !== null ? ['/clients', id] : '/clients';
@@ -600,6 +737,7 @@ export class CustomerFormComponent implements OnInit {
   protected readonly district = signal<string>('');
   protected readonly address = signal<string>('');
   protected readonly notes = signal<string>('');
+  protected readonly creditLimitInput = signal<string>('');
 
   private initialSnapshot: FormSnapshot | null = null;
 
@@ -614,6 +752,7 @@ export class CustomerFormComponent implements OnInit {
       'district',
       'address',
       'notes',
+      'credit_limit',
       'non_field_errors',
     ]);
     const srv = this.serverFieldErrors();
@@ -633,6 +772,20 @@ export class CustomerFormComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+    });
+
     const rawId = this.route.snapshot.paramMap.get('id');
     if (rawId) {
       const parsed = Number.parseInt(rawId, 10);
@@ -647,6 +800,26 @@ export class CustomerFormComponent implements OnInit {
     }
   }
 
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  protected onDepotChange(event: Event): void {
+    if (this.isEditMode()) return;
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+  }
+
   protected loadCustomerForEdit(): void {
     const id = this.customerId();
     if (id === null) return;
@@ -654,8 +827,9 @@ export class CustomerFormComponent implements OnInit {
     this.loadingInitial.set(true);
     this.loadError.set(null);
 
-    this.customersApi.getById(id).subscribe({
+    this.customersApi.getById(id, null).subscribe({
       next: (customer: CustomerItem) => {
+        this.existingCustomer.set(customer);
         this.applyCustomerToForm(customer);
         this.loadingInitial.set(false);
       },
@@ -677,6 +851,7 @@ export class CustomerFormComponent implements OnInit {
       district: customer.district ?? '',
       address: customer.address ?? '',
       notes: customer.notes ?? '',
+      credit_limit: customer.credit_limit ?? null,
     };
 
     this.name.set(snap.name);
@@ -688,6 +863,7 @@ export class CustomerFormComponent implements OnInit {
     this.district.set(snap.district);
     this.address.set(snap.address);
     this.notes.set(snap.notes);
+    this.creditLimitInput.set(snap.credit_limit !== null ? String(snap.credit_limit) : '');
     this.initialSnapshot = snap;
   }
 
@@ -727,6 +903,12 @@ export class CustomerFormComponent implements OnInit {
     this.clearFieldError(field);
   }
 
+  protected onCreditLimitInput(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    this.creditLimitInput.set(target.value);
+    this.clearFieldError('credit_limit');
+  }
+
   protected onTypeChange(event: Event): void {
     const target = event.target as HTMLSelectElement;
     this.customerType.set((target.value || 'AUTRE') as CustomerType);
@@ -760,6 +942,15 @@ export class CustomerFormComponent implements OnInit {
     }
   }
 
+  private parsedCreditLimit(): number | null | 'INVALID' {
+    const raw = this.creditLimitInput().trim();
+    if (raw === '') return null;
+    if (!/^\d+$/.test(raw)) return 'INVALID';
+    const num = Number(raw);
+    if (!Number.isSafeInteger(num) || num < 0) return 'INVALID';
+    return num;
+  }
+
   private validateClientFields(): boolean {
     const errors: Record<string, string[]> = {};
 
@@ -773,6 +964,13 @@ export class CustomerFormComponent implements OnInit {
     const trimmedPhone = this.phone().trim();
     if (!trimmedPhone) {
       errors['phone'] = ['Le numéro de téléphone est obligatoire.'];
+    } else if (!PHONE_REGEX.test(trimmedPhone)) {
+      errors['phone'] = ['Format de téléphone invalide. Ex. : +237 6XX XXX XXX.'];
+    }
+
+    const trimmedPhoneSec = this.phoneSecondary().trim();
+    if (trimmedPhoneSec && !PHONE_REGEX.test(trimmedPhoneSec)) {
+      errors['phone_secondary'] = ['Format de téléphone invalide.'];
     }
 
     const trimmedCity = this.city().trim();
@@ -780,12 +978,18 @@ export class CustomerFormComponent implements OnInit {
       errors['city'] = ['La ville est obligatoire.'];
     }
 
+    const credit = this.parsedCreditLimit();
+    if (credit === 'INVALID') {
+      errors['credit_limit'] = ['La limite de crédit doit être un entier positif ou zéro.'];
+    }
+
     this.clientFieldErrors.set(errors);
     return Object.keys(errors).length === 0;
   }
 
   private buildCreatePayload(): CustomerCreatePayload {
-    return {
+    const credit = this.parsedCreditLimit();
+    const payload: CustomerCreatePayload = {
       name: this.name().trim(),
       customer_type: this.customerType(),
       contact_name: this.contactName().trim(),
@@ -796,9 +1000,16 @@ export class CustomerFormComponent implements OnInit {
       address: this.address().trim(),
       notes: this.notes().trim(),
     };
+    if (credit !== null && credit !== 'INVALID') {
+      payload.credit_limit = credit;
+    }
+    return payload;
   }
 
   private buildPatchPayload(): CustomerPatchPayload {
+    const credit = this.parsedCreditLimit();
+    const currentCredit = credit === 'INVALID' ? null : credit;
+
     const current: FormSnapshot = {
       name: this.name().trim(),
       customer_type: this.customerType(),
@@ -809,10 +1020,25 @@ export class CustomerFormComponent implements OnInit {
       district: this.district().trim(),
       address: this.address().trim(),
       notes: this.notes().trim(),
+      credit_limit: currentCredit,
     };
 
     if (!this.initialSnapshot) {
-      return { ...current };
+      const patch: CustomerPatchPayload = {
+        name: current.name,
+        customer_type: current.customer_type,
+        contact_name: current.contact_name,
+        phone: current.phone,
+        phone_secondary: current.phone_secondary,
+        city: current.city,
+        district: current.district,
+        address: current.address,
+        notes: current.notes,
+      };
+      if (current.credit_limit !== null) {
+        patch.credit_limit = current.credit_limit;
+      }
+      return patch;
     }
 
     const patch: CustomerPatchPayload = {};
@@ -843,6 +1069,9 @@ export class CustomerFormComponent implements OnInit {
     if (current.notes !== this.initialSnapshot.notes.trim()) {
       patch.notes = current.notes;
     }
+    if (current.credit_limit !== this.initialSnapshot.credit_limit) {
+      patch.credit_limit = current.credit_limit;
+    }
 
     return patch;
   }
@@ -854,6 +1083,11 @@ export class CustomerFormComponent implements OnInit {
     this.globalError.set(null);
     this.serverFieldErrors.set({});
 
+    if (this.needsDepot()) {
+      this.globalError.set('Veuillez sélectionner un dépôt avant de créer le client.');
+      return;
+    }
+
     if (!this.validateClientFields()) {
       this.globalError.set('Veuillez corriger les champs signalés avant d\'enregistrer.');
       return;
@@ -864,7 +1098,7 @@ export class CustomerFormComponent implements OnInit {
       const patchPayload = this.buildPatchPayload();
       if (Object.keys(patchPayload).length === 0) {
         this.toast.info('Aucune modification détectée.');
-        this.router.navigate(['/clients', editId]);
+        void this.router.navigate(['/clients', editId]);
         return;
       }
 
@@ -874,7 +1108,7 @@ export class CustomerFormComponent implements OnInit {
           this.submitting.set(false);
           this.applyCustomerToForm(updated);
           this.toast.success('Les informations du client ont été mises à jour.');
-          this.router.navigate(['/clients', updated.id]);
+          void this.router.navigate(['/clients', updated.id]);
         },
         error: (err: ApiError) => {
           this.submitting.set(false);
@@ -884,14 +1118,18 @@ export class CustomerFormComponent implements OnInit {
     } else {
       const createPayload = this.buildCreatePayload();
       this.submitting.set(true);
-      this.customersApi.create(createPayload).subscribe({
+      this.customersApi.create(createPayload, this.depotId()).subscribe({
         next: (created) => {
           this.submitting.set(false);
           this.toast.success('Le client a bien été créé.');
-          this.router.navigate(['/clients', created.id]);
+          void this.router.navigate(['/clients', created.id]);
         },
         error: (err: ApiError) => {
           this.submitting.set(false);
+          if (isDepotMissing(err)) {
+            this.globalError.set('Veuillez sélectionner un dépôt pour créer le client.');
+            return;
+          }
           this.handleSubmitError(err, 'Erreur lors de la création du client.');
         },
       });

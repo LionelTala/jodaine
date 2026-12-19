@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+﻿import { Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subscription } from 'rxjs';
 
@@ -29,7 +29,11 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
         subtitle="Consultation complète de l’opération, du justificatif et de la contre-opération éventuelle."
       >
         <div actions class="jd-header-actions">
-          <a routerLink="/banque/operations" class="jd-btn-secondary">
+          <a
+            routerLink="/banque/operations"
+            [queryParams]="{ depot: effectiveDepotId() }"
+            class="jd-btn-secondary"
+          >
             ← Retour aux opérations
           </a>
           @if (transaction(); as tx) {
@@ -55,7 +59,11 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
         <div class="jd-state-box jd-state-box--error" role="alert">
           <p class="jd-state-title">Opération introuvable ou inaccessible</p>
           <p class="jd-state-desc">{{ err }}</p>
-          <a routerLink="/banque/operations" class="jd-btn-secondary">
+          <a
+            routerLink="/banque/operations"
+            [queryParams]="{ depot: effectiveDepotId() }"
+            class="jd-btn-secondary"
+          >
             Retour à la liste
           </a>
         </div>
@@ -139,6 +147,7 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
                 @if (tx.reversed_by) {
                   <a
                     [routerLink]="['/banque/operations', tx.reversed_by]"
+                    [queryParams]="{ depot: effectiveDepotId() }"
                     class="jd-link-action"
                   >
                     Contre-opération #{{ tx.reversed_by }} →
@@ -146,6 +155,7 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
                 } @else if (tx.reverses) {
                   <a
                     [routerLink]="['/banque/operations', tx.reverses]"
+                    [queryParams]="{ depot: effectiveDepotId() }"
                     class="jd-link-action"
                   >
                     Opération annulée #{{ tx.reverses }} →
@@ -169,6 +179,7 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
       @if (viewerTarget(); as vTx) {
         <app-banking-attachment-viewer
           [transaction]="vTx"
+          [depotId]="effectiveDepotId()"
           (closed)="viewerTarget.set(null)"
         />
       }
@@ -176,6 +187,7 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
       @if (cancelTarget(); as cTx) {
         <app-banking-cancel-modal
           [transaction]="cTx"
+          [depotId]="effectiveDepotId()"
           (cancelledDone)="onCancelledDone($event)"
           (cancelledModal)="cancelTarget.set(null)"
         />
@@ -422,6 +434,8 @@ import { BankingCancelModalComponent } from './banking-cancel-modal';
   `],
 })
 export class BankingTransactionDetailComponent implements OnInit, OnDestroy {
+  readonly depotId = input<number | null>(null);
+
   private readonly bankingApi = inject(BankingApiService);
   private readonly auth = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
@@ -447,7 +461,20 @@ export class BankingTransactionDetailComponent implements OnInit, OnDestroy {
     return Boolean(u.is_superuser) || roleUpper === 'ADMIN' || roleUpper === 'SUPER_ADMIN';
   });
 
+  private readonly _queryDepotId = signal<number | null>(null);
+
   ngOnInit(): void {
+    // Lecture de ?depot=ID dans l'URL (fallback si l'input n'est pas fourni)
+    this.route.queryParamMap.subscribe((qp) => {
+      const raw = qp.get('depot');
+      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      this._queryDepotId.set(next);
+      if (this.currentId !== null) {
+        this.loadTransaction(this.currentId);
+      }
+    });
+
     this.paramSub = this.route.paramMap.subscribe((pm) => {
       const rawId = pm.get('id') ?? '';
       const parsedId = Number.parseInt(rawId, 10);
@@ -459,6 +486,10 @@ export class BankingTransactionDetailComponent implements OnInit, OnDestroy {
       this.currentId = parsedId;
       this.loadTransaction(parsedId);
     });
+  }
+
+  protected effectiveDepotId(): number | null {
+    return this.depotId() ?? this._queryDepotId();
   }
 
   ngOnDestroy(): void {
@@ -490,7 +521,7 @@ export class BankingTransactionDetailComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    this.bankingApi.getTransactionById(id).subscribe({
+    this.bankingApi.getTransactionById(id, this.effectiveDepotId()).subscribe({
       next: (tx) => {
         this.transaction.set(tx);
         this.loading.set(false);
@@ -505,3 +536,4 @@ export class BankingTransactionDetailComponent implements OnInit, OnDestroy {
     });
   }
 }
+

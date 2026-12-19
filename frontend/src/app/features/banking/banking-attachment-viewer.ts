@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, inject, input, output, signal } from '@angular/core';
+﻿import { Component, OnDestroy, OnInit, inject, input, output, signal } from '@angular/core';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 
 import { BankTransaction, BankingApiService } from '../../core/banking/banking.api';
@@ -299,6 +299,7 @@ export class BankingAttachmentViewerComponent implements OnInit, OnDestroy {
   private readonly sanitizer = inject(DomSanitizer);
 
   readonly transaction = input.required<BankTransaction>();
+  readonly depotId = input<number | null>(null);
   readonly closed = output<void>();
 
   protected readonly loading = signal<boolean>(false);
@@ -334,7 +335,7 @@ export class BankingAttachmentViewerComponent implements OnInit, OnDestroy {
     this.errorMsg.set(null);
 
     const tx = this.transaction();
-    this.bankingApi.fetchAttachmentBlob(tx.id).subscribe({
+    this.bankingApi.fetchAttachmentBlob(tx.id, this.depotId()).subscribe({
       next: (blob) => {
         this.loading.set(false);
         if (!blob || blob.size === 0) {
@@ -372,6 +373,13 @@ export class BankingAttachmentViewerComponent implements OnInit, OnDestroy {
       },
       error: (err: ApiError) => {
         this.loading.set(false);
+        const errs = err?.errors ?? {};
+        if (errs['depot']?.length || errs['depot_id']?.length) {
+          this.errorMsg.set(
+            'Veuillez sélectionner un dépôt pour accéder à ce justificatif.',
+          );
+          return;
+        }
         this.errorMsg.set(
           err?.message || 'Impossible de charger le justificatif.',
         );

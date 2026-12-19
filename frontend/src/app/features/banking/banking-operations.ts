@@ -1,4 +1,4 @@
-import { 
+﻿import { 
   ChangeDetectionStrategy, 
   Component, 
   OnDestroy, 
@@ -21,6 +21,9 @@ import {
   formatBankDecimal,
 } from '../../core/banking/banking.api';
 import { ApiError } from '../../core/orders/orders.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
+import { isDepotMissing } from '../../core/banking/banking.api';
 import { PageHeaderComponent } from '../../shared/page-header';
 import { BankingAttachmentViewerComponent } from './banking-attachment-viewer';
 import { BankingCancelModalComponent } from './banking-cancel-modal';
@@ -105,8 +108,38 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
         subtitle="Grand livre immuable des dépôts et retraits bancaires."
       >
         <div actions class="jd-header-actions">
-          <a routerLink="/banque" class="jd-btn-secondary">Tableau de bord</a>
-          <a routerLink="/banque/rapports" class="jd-btn-secondary">Rapports PDF</a>
+          @if (showDepotSelector()) {
+            <div class="depot-selector">
+              <label class="depot-selector__label" for="bf-depot">Dépôt</label>
+              <select
+                id="bf-depot"
+                class="depot-selector__select"
+                [value]="depotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+          <a
+            routerLink="/banque"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
+            Tableau de bord
+          </a>
+          <a
+            routerLink="/banque/rapports"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
+            Rapports PDF
+          </a>
           @if (canCreate()) {
             <button
               type="button"
@@ -137,6 +170,7 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
           <div class="jd-bank-modal-dialog" (click)="$event.stopPropagation()">
             <app-banking-operation-form
               [direction]="formDir"
+              [depotId]="depotId()"
               (created)="onOperationCreated()"
               (cancelledForm)="closeForm()"
             />
@@ -147,6 +181,7 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
       @if (viewerTransaction(); as vTx) {
         <app-banking-attachment-viewer
           [transaction]="vTx"
+          [depotId]="depotId()"
           (closed)="viewerTransaction.set(null)"
         />
       }
@@ -154,6 +189,7 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
       @if (cancelTransactionTarget(); as cTx) {
         <app-banking-cancel-modal
           [transaction]="cTx"
+          [depotId]="depotId()"
           (cancelledDone)="onCancelCompleted()"
           (cancelledModal)="cancelTransactionTarget.set(null)"
         />
@@ -296,7 +332,12 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
         </div>
       </section>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="jd-state-box" role="status">
+          <p class="jd-state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="jd-state-desc">Utilisez le sélecteur « Dépôt » en haut de page.</p>
+        </div>
+      } @else if (loading()) {
         <div class="jd-state-box" role="status" aria-live="polite">
           <div class="jd-spinner" aria-hidden="true"></div>
           <p class="jd-state-title">Chargement des opérations bancaires…</p>
@@ -337,7 +378,11 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
                 @for (tx of transactions(); track tx.id) {
                   <tr>
                     <td class="jd-td-ref jd-nowrap">
-                      <a [routerLink]="['/banque/operations', tx.id]" class="jd-ref-link">
+                      <a
+                        [routerLink]="['/banque/operations', tx.id]"
+                        [queryParams]="{ depot: depotId() }"
+                        class="jd-ref-link"
+                      >
                         {{ tx.reference }}
                       </a>
                     </td>
@@ -406,7 +451,11 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
           @for (tx of transactions(); track tx.id) {
             <article class="jd-mobile-card">
               <div class="jd-mobile-card__top">
-                <a [routerLink]="['/banque/operations', tx.id]" class="jd-ref-link">
+                <a
+                  [routerLink]="['/banque/operations', tx.id]"
+                  [queryParams]="{ depot: depotId() }"
+                  class="jd-ref-link"
+                >
                   {{ tx.reference }}
                 </a>
                 <span
@@ -498,6 +547,41 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
       align-items: center;
       gap: 0.65rem;
       flex-wrap: wrap;
+    }
+
+    .depot-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .depot-selector__label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .depot-selector__select {
+      box-sizing: border-box;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .jd-btn-primary {
@@ -915,9 +999,21 @@ function computeDateRange(preset: DatePreset): { from: string; to: string } {
 })
 export class BankingOperationsComponent implements OnInit, OnDestroy {
   private readonly bankingApi = inject(BankingApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly depotService = inject(DepotService);
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   private readonly searchSubject = new Subject<string>();
   private searchSub?: Subscription;
@@ -959,12 +1055,23 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
     this.searchSub = this.searchSubject.pipe(debounceTime(300)).subscribe((term) => {
       this.search.set(term);
       this.syncUrl({ search: term || null, page: 1 });
     });
 
     this.querySub = this.route.queryParamMap.subscribe((qp) => {
+      const qDepotRaw = qp.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
       const dirRaw = qp.get('direction');
       this.direction.set(
         dirRaw === 'DEPOSIT' || dirRaw === 'WITHDRAWAL' ? dirRaw : '',
@@ -1018,8 +1125,25 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
         this.activeFormDirection.set('WITHDRAWAL');
       }
 
+      if (this.needsDepot()) {
+        this.transactions.set([]);
+        this.totalCount.set(0);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+
       this.fetchTransactions(nextPage);
     });
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    this.syncUrl({ depot: valid, page: 1 });
   }
 
   ngOnDestroy(): void {
@@ -1059,7 +1183,7 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   // ------------------------------------------------
 
   protected attachmentUrl(id: number): string {
-    return this.bankingApi.getAttachmentUrl(id);
+    return this.bankingApi.getAttachmentUrl(id, this.depotId());
   }
 
   protected canCancelTransaction(tx: BankTransaction): boolean {
@@ -1154,6 +1278,7 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
         ordering: null,
         search: null,
         page: null,
+        depot: this.depotId() ?? null,
       },
     });
   }
@@ -1164,14 +1289,20 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
   }
 
   private syncUrl(patch: Record<string, string | number | null>): void {
+    const withDepot = { ...patch };
+    if (!Object.prototype.hasOwnProperty.call(withDepot, 'depot')) {
+      withDepot['depot'] = this.depotId() ?? null;
+    }
     this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: patch,
+      queryParams: withDepot,
       queryParamsHandling: 'merge',
     });
   }
 
   protected fetchTransactions(targetPage: number): void {
+    if (this.needsDepot()) return;
+
     this.loading.set(true);
     this.errorMsg.set(null);
 
@@ -1187,7 +1318,7 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
       page_size: this.pageSize(),
     };
 
-    this.bankingApi.listTransactions(query).subscribe({
+    this.bankingApi.listTransactions(query, this.depotId()).subscribe({
       next: (res) => {
         this.transactions.set(res.results ?? []);
         this.totalCount.set(res.count ?? (res.results?.length ?? 0));
@@ -1196,11 +1327,16 @@ export class BankingOperationsComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       },
       error: (err: ApiError) => {
-        this.errorMsg.set(
-          err?.message || 'Impossible de charger les transactions bancaires.',
-        );
         this.loading.set(false);
+        if (isDepotMissing(err)) {
+          this.errorMsg.set('Veuillez sélectionner un dépôt pour afficher les données.');
+        } else {
+          this.errorMsg.set(
+            err?.message || 'Impossible de charger les transactions bancaires.',
+          );
+        }
       },
     });
   }
 }
+

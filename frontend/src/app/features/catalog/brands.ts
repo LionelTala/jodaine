@@ -13,7 +13,14 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { Subject, debounceTime, distinctUntilChanged, startWith, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { BrandItem, BrandListQuery, CatalogApiService } from '../../core/catalog/catalog.api';
+import {
+  BrandItem,
+  BrandListQuery,
+  CatalogService,
+  isDepotMissing,
+} from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -73,6 +80,28 @@ const INITIAL_VIEW_STATE: BrandsViewState = {
       </app-page-header>
 
       <section class="toolbar" aria-label="Filtres des marques">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="brand-depot" class="field-label">Dépôt</label>
+            <select
+              id="brand-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          </div>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          </div>
+        }
+
         <div class="search-field">
           <label for="brand-search" class="field-label">Recherche</label>
           <input
@@ -100,7 +129,12 @@ const INITIAL_VIEW_STATE: BrandsViewState = {
         </div>
       </section>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="state-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le filtre « Dépôt » ci-dessus.</p>
+        </div>
+      } @else if (loading()) {
         <div class="state-card" role="status">Chargement des marques…</div>
       } @else if (loadError(); as errMsg) {
         <div class="state-card state-card--error" role="alert">{{ errMsg }}</div>
@@ -343,6 +377,21 @@ const INITIAL_VIEW_STATE: BrandsViewState = {
       min-width: 10rem;
     }
 
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg);
+      border: 1px solid var(--jd-border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+      white-space: nowrap;
+      box-sizing: border-box;
+      width: 100%;
+    }
+
     .field-label {
       display: block;
       font-size: 0.82rem;
@@ -385,6 +434,23 @@ const INITIAL_VIEW_STATE: BrandsViewState = {
       text-align: center;
       color: var(--jd-muted);
       box-shadow: 0 6px 20px -12px rgba(10, 42, 102, 0.08);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .state-title {
+      margin: 0;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy);
+    }
+
+    .muted-text {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--jd-muted);
     }
 
     .state-card--error {
@@ -644,8 +710,9 @@ const INITIAL_VIEW_STATE: BrandsViewState = {
   `],
 })
 export class BrandsComponent implements OnInit, OnDestroy {
-  private readonly catalogApi = inject(CatalogApiService);
-  private readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -656,10 +723,18 @@ export class BrandsComponent implements OnInit, OnDestroy {
 
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
 
-  /** Source de vérité unique de l'état de la page. Toute écriture est atomique. */
-  protected readonly viewState = signal<BrandsViewState>(INITIAL_VIEW_STATE);
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
 
-  /** Signaux dérivés pour le template — aucune écriture directe. */
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
+
+  protected readonly viewState = signal<BrandsViewState>(INITIAL_VIEW_STATE);
   protected readonly brands = computed(() => this.viewState().brands);
   protected readonly loading = computed(() => this.viewState().loading);
   protected readonly loadError = computed(() => this.viewState().error);
@@ -667,7 +742,6 @@ export class BrandsComponent implements OnInit, OnDestroy {
   protected readonly page = computed(() => this.viewState().page);
 
   protected readonly pageSize = signal<number>(10);
-
   protected readonly search = signal<string>('');
   protected readonly statusFilter = signal<StatusFilterValue>('');
 
@@ -683,23 +757,17 @@ export class BrandsComponent implements OnInit, OnDestroy {
     name: ['', [Validators.required]],
   });
 
-  /** État du FormControl matérialisé en signal pour compatibilité OnPush. */
   private readonly formStatus = toSignal(
     this.form.statusChanges.pipe(startWith(this.form.status)),
     { initialValue: this.form.status },
   );
-
-  /** État "touched" matérialisé en signal pour compatibilité OnPush. */
   private readonly formTouched = signal<boolean>(false);
 
-  /** Recalculé quand le formulaire change d'état OU quand son touched change. */
   protected readonly nameError = computed<string | null>(() => {
     this.formStatus();
     this.formTouched();
     const srv = this.serverNameError();
-    if (srv) {
-      return srv;
-    }
+    if (srv) return srv;
     const ctrl = this.form.controls.name;
     if (ctrl.touched && ctrl.hasError('required')) {
       return 'Le nom de la marque est obligatoire.';
@@ -712,15 +780,26 @@ export class BrandsComponent implements OnInit, OnDestroy {
   );
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
     this.searchInput$
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
       .subscribe((term) => {
         this.search.set(term);
-        this.syncQuery();
+        this.syncQuery({ page: 1 });
       });
 
-    // SOURCE UNIQUE DE VÉRITÉ : l'URL. Un seul fetch par navigation.
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
       const qSearch = params.get('search') ?? '';
       const rawActive = params.get('is_active') ?? '';
       const qActive: StatusFilterValue =
@@ -731,6 +810,18 @@ export class BrandsComponent implements OnInit, OnDestroy {
       this.search.set(qSearch);
       this.statusFilter.set(qActive);
 
+      // Si ADMIN sans ?depot -> on n'appelle PAS l'API (needsDepot() === true).
+      if (this.needsDepot()) {
+        this.viewState.set({
+          brands: [],
+          totalCount: 0,
+          page: 1,
+          loading: false,
+          error: null,
+        });
+        return;
+      }
+
       this.loadBrands({
         search: qSearch,
         is_active: qActive,
@@ -739,7 +830,6 @@ export class BrandsComponent implements OnInit, OnDestroy {
       });
     });
 
-    // Synchronisation "touched" pour OnPush.
     this.form.statusChanges
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => this.formTouched.set(this.form.controls.name.touched));
@@ -750,6 +840,15 @@ export class BrandsComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    this.syncQuery({ page: 1, depot: valid });
+  }
+
   protected onSearchInput(event: Event): void {
     const input = event.target as HTMLInputElement;
     this.searchInput$.next(input.value);
@@ -758,20 +857,16 @@ export class BrandsComponent implements OnInit, OnDestroy {
   protected onStatusChange(event: Event): void {
     const select = event.target as HTMLSelectElement;
     this.statusFilter.set(select.value as StatusFilterValue);
-    this.syncQuery();
+    this.syncQuery({ page: 1 });
   }
 
   protected goToPage(nextPage: number): void {
-    if (nextPage < 1 || nextPage > this.totalPages()) {
-      return;
-    }
+    if (nextPage < 1 || nextPage > this.totalPages()) return;
     this.syncQuery({ page: nextPage });
   }
 
   protected openCreateModal(): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.editingBrand.set(null);
     this.serverNameError.set(null);
     this.submitting.set(false);
@@ -781,9 +876,7 @@ export class BrandsComponent implements OnInit, OnDestroy {
   }
 
   protected openEditModal(brand: BrandItem): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.editingBrand.set(brand);
     this.serverNameError.set(null);
     this.submitting.set(false);
@@ -793,18 +886,14 @@ export class BrandsComponent implements OnInit, OnDestroy {
   }
 
   protected closeFormModal(): void {
-    if (this.submitting()) {
-      return;
-    }
+    if (this.submitting()) return;
     this.formModalOpen.set(false);
     this.editingBrand.set(null);
     this.serverNameError.set(null);
   }
 
   protected submitForm(): void {
-    if (!this.canManage() || this.submitting()) {
-      return;
-    }
+    if (!this.canManage() || this.submitting()) return;
 
     this.serverNameError.set(null);
 
@@ -824,10 +913,11 @@ export class BrandsComponent implements OnInit, OnDestroy {
 
     this.submitting.set(true);
     const editing = this.editingBrand();
+    const currentDepotId = this.depotId();
 
     const req$ = editing
-      ? this.catalogApi.updateBrand(editing.id, { name: trimmedName })
-      : this.catalogApi.createBrand({ name: trimmedName });
+      ? this.catalogApi.updateBrand(editing.id, { name: trimmedName }, currentDepotId)
+      : this.catalogApi.createBrand({ name: trimmedName }, currentDepotId);
 
     req$.subscribe({
       next: () => {
@@ -839,6 +929,10 @@ export class BrandsComponent implements OnInit, OnDestroy {
       },
       error: (err: ApiError) => {
         this.submitting.set(false);
+        if (isDepotMissing(err)) {
+          this.serverNameError.set(null);
+          return;
+        }
         const fieldErr = err.errors?.['name']?.[0];
         if (fieldErr) {
           this.serverNameError.set(fieldErr);
@@ -848,27 +942,21 @@ export class BrandsComponent implements OnInit, OnDestroy {
   }
 
   protected requestDeactivate(brand: BrandItem): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.pendingDeactivate.set(brand);
   }
 
   protected cancelDeactivate(): void {
-    if (this.togglingId() !== null) {
-      return;
-    }
+    if (this.togglingId() !== null) return;
     this.pendingDeactivate.set(null);
   }
 
   protected confirmDeactivate(): void {
     const target = this.pendingDeactivate();
-    if (!target || !this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!target || !this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(target.id);
-    this.catalogApi.updateBrand(target.id, { is_active: false }).subscribe({
+    this.catalogApi.updateBrand(target.id, { is_active: false }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.pendingDeactivate.set(null);
@@ -883,12 +971,10 @@ export class BrandsComponent implements OnInit, OnDestroy {
   }
 
   protected activateBrand(brand: BrandItem): void {
-    if (!this.canManage() || this.togglingId() !== null) {
-      return;
-    }
+    if (!this.canManage() || this.togglingId() !== null) return;
 
     this.togglingId.set(brand.id);
-    this.catalogApi.updateBrand(brand.id, { is_active: true }).subscribe({
+    this.catalogApi.updateBrand(brand.id, { is_active: true }, this.depotId()).subscribe({
       next: () => {
         this.togglingId.set(null);
         this.toast.success('Marque activée.');
@@ -900,16 +986,15 @@ export class BrandsComponent implements OnInit, OnDestroy {
     });
   }
 
-  /**
-   * Unique point de navigation. Ne fetch PAS directement.
-   * Le fetch est déclenché par l'abonné queryParamMap (source unique de vérité).
-   */
-  private syncQuery(overrides: { page?: number } = {}): void {
-    const nextPage = overrides.page ?? (this.search() || this.statusFilter() ? 1 : this.page());
+  private syncQuery(overrides: { page?: number; depot?: number | null } = {}): void {
+    const nextPage = overrides.page ?? this.page();
+    const depotValue =
+      overrides.depot !== undefined ? overrides.depot : this.depotId();
     const queryParams: Record<string, string | number | null> = {
       search: this.search() || null,
       is_active: this.statusFilter() || null,
       page: nextPage > 1 ? nextPage : null,
+      depot: depotValue !== null ? depotValue : null,
     };
 
     void this.router.navigate([], {
@@ -919,8 +1004,8 @@ export class BrandsComponent implements OnInit, OnDestroy {
     });
   }
 
-  /** Fetch direct (hors navigation) — utilisé après create/update/toggle. */
   private reloadCurrent(): void {
+    if (this.needsDepot()) return;
     this.loadBrands({
       search: this.search(),
       is_active: this.statusFilter(),
@@ -929,15 +1014,13 @@ export class BrandsComponent implements OnInit, OnDestroy {
     });
   }
 
-  /**
-   * Un seul set() sur viewState par réponse HTTP.
-   * En cas d'erreur, on conserve les données précédentes (pas de flash "Aucune marque").
-   */
   private loadBrands(query: BrandListQuery): void {
+    if (this.needsDepot()) return;
+
     this.viewState.update((s) => ({ ...s, loading: true, error: null }));
 
     this.catalogApi
-      .listBrands(query)
+      .listBrands(query, this.depotId())
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (res) => {
@@ -953,7 +1036,9 @@ export class BrandsComponent implements OnInit, OnDestroy {
           this.viewState.update((s) => ({
             ...s,
             loading: false,
-            error: err.message || 'Impossible de charger les marques.',
+            error: isDepotMissing(err)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err.message || 'Impossible de charger les marques.',
           }));
         },
       });

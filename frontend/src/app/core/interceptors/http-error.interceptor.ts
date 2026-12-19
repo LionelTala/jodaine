@@ -1,4 +1,4 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+﻿import { HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { catchError, throwError } from 'rxjs';
 
@@ -19,11 +19,12 @@ export const httpErrorInterceptor: HttpInterceptorFn = (req, next) => {
         toast.error('Impossible de joindre le serveur. Vérifiez votre connexion.');
       } else if (apiError.kind === 'server') {
         toast.error('Le serveur a rencontré une erreur. Réessayez dans un instant.');
-      } else if (apiError.status === 403 && apiError.code === 'permission_denied') {
-        toast.error("Vous n'avez pas les droits nécessaires pour cette action.");
       }
+      // Les 403 sont gérés localement par chaque composant (message contextuel
+      // dans la section concernée) — pas de toast global ici.
 
       return throwError(() => apiError);
     }),
   );
 };
+

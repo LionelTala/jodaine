@@ -1,14 +1,25 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
-import { Paginated, ProductDetail } from '../../core/catalog/catalog.api';
+import {
+  CatalogService,
+  PriceVersion,
+  ProductDetail,
+  isDepotMissing,
+} from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { NavigationService } from '../../core/navigation/navigation.service';
-import { ApiService } from '../../core/services/api.service';
-
-type HistoryQueryParams = Record<string, string | number | boolean>;
+import { ApiError } from '../../core/models/api-error.model';
 import { PageHeaderComponent } from '../../shared/page-header';
 
+/**
+ * Type local du composant. Doit rester compatible avec PriceVersion (contrat Laravel)
+ * ET tolérer d'éventuels champs additionnels (is_initial / changes) que le backend
+ * pourrait fournir.
+ */
 export interface PriceHistoryActor {
   id?: number | string | null;
   username?: string | null;
@@ -36,24 +47,6 @@ export interface PriceHistoryEntry {
   is_initial?: boolean;
   changes?: PriceHistoryChange[] | null;
 }
-
-const AMOUNT_FIELDS = new Set([
-  'purchase_price_pack',
-  'sale_price_pack',
-  'sale_price_half_pack',
-  'sale_price_unit',
-  'price',
-  'old_price',
-  'new_price',
-]);
-
-const NON_AMOUNT_FIELDS = new Set([
-  'subcategory',
-  'subcategory_id',
-  'subcategory_name',
-  'units_per_pack',
-  'bottles_per_pack',
-]);
 
 function formatFcfa(val: unknown): string {
   if (val === null || val === undefined || val === '') return '—';
@@ -102,9 +95,23 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
         title="Historique des prix"
         [subtitle]="productSubtitle()"
       >
-        <a class="btn-back" [routerLink]="['/catalogue/produits', productId()]">
-          Retour à la fiche
-        </a>
+        <div actions class="header-actions">
+          @if (!showDepotSelector() && auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          } @else if (showDepotSelector() && productInfo()?.depot; as prodDepot) {
+            <span class="depot-badge" title="Dépôt du produit">
+              {{ prodDepot.code }} — {{ prodDepot.name }}
+            </span>
+          }
+
+          <a
+            class="btn-back"
+            [routerLink]="['/catalogue/produits', productId()]"
+            [queryParams]="{ depot: depotId() ?? null }"
+          >
+            Retour à la fiche
+          </a>
+        </div>
       </app-page-header>
 
       @if (!canView()) {
@@ -149,7 +156,15 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
                 <p class="note-line">Motif : {{ entry.note }}</p>
               }
 
-              @if (entry.is_initial) {
+              @if (entry.changes && entry.changes.length > 0) {
+                <ul class="changes-list">
+                  @for (ch of entry.changes; track $index) {
+                    <li>
+                      {{ formatChangeLine(ch, entry) }}
+                    </li>
+                  }
+                </ul>
+              } @else {
                 <div class="price-grid">
                   @if (showPurchasePrice(entry)) {
                     <div class="price-cell">
@@ -172,16 +187,6 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
                     <span class="cell-val">{{ formatFcfa(entry.sale_price_unit) }}</span>
                   </div>
                 </div>
-              } @else if (entry.changes && entry.changes.length > 0) {
-                <ul class="changes-list">
-                  @for (ch of entry.changes; track $index) {
-                    <li>
-                      {{ formatChangeLine(ch, entry) }}
-                    </li>
-                  }
-                </ul>
-              } @else {
-                <p class="muted-text">Aucun détail de modification enregistré.</p>
               }
             </article>
           }
@@ -220,12 +225,63 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
       gap: 1.15rem;
     }
 
+    .header-actions {
+      display: flex;
+      align-items: flex-end;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+    }
+
+    .depot-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 13rem;
+    }
+
+    .depot-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .depot-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.45rem 0.65rem;
+      font-size: 0.86rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
     .card-box,
     .history-card {
       background: var(--jd-card, #ffffff);
       border: 1px solid var(--jd-border, #e3e8f0);
       border-radius: 14px;
       padding: 1.15rem 1.35rem;
+    }
+
+    .state-title {
+      margin: 0 0 0.35rem;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy, #0a2a66);
     }
 
     .timeline-list {
@@ -391,11 +447,15 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
     }
   `],
 })
-export class PriceHistoryComponent implements OnInit {
+export class PriceHistoryComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
-  private readonly api = inject(ApiService);
-  private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  protected readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  private readonly depotService = inject(DepotService);
   private readonly nav = inject(NavigationService);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly formatFcfa = formatFcfa;
   protected readonly formatDate = formatDateTimeFr;
@@ -403,6 +463,14 @@ export class PriceHistoryComponent implements OnInit {
 
   protected readonly canView = computed(() => this.auth.hasPermission('products.view'));
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
 
   protected readonly productId = signal<string>('');
   protected readonly productInfo = signal<ProductDetail | null>(null);
@@ -427,30 +495,44 @@ export class PriceHistoryComponent implements OnInit {
   });
 
   ngOnInit(): void {
+
     const id = String(this.route.snapshot.paramMap.get('id') ?? '');
     this.productId.set(id);
 
-    if (!this.canView()) {
-      this.loading.set(false);
-      return;
-    }
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
 
-    if (id) {
-      this.api.get<ProductDetail>(`catalog/products/${id}/`).subscribe({
-        next: (prod) => {
-          this.productInfo.set(prod);
-          if (prod?.name) {
-            this.nav.setBreadcrumbLabel('product', id, prod.name);
-          }
-        },
-        error: () => {
-          // L'historique reste consultable même si la fiche détaillée échoue
-        },
-      });
-    }
+      if (!this.canView()) {
+        this.loading.set(false);
+        return;
+      }
 
-    this.loadHistory(1);
+      if (id) {
+        this.catalogApi.getProduct(id, null).subscribe({
+          next: (prod) => {
+            this.productInfo.set(prod);
+            if (prod?.name) {
+              this.nav.setBreadcrumbLabel('product', id, prod.name);
+            }
+          },
+          error: () => {
+            // L'historique reste consultable même si la fiche détaillée échoue
+          },
+        });
+      }
+
+      this.loadHistory(1);
+    });
   }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
 
   protected loadHistory(targetPage: number): void {
     const id = this.productId();
@@ -459,27 +541,25 @@ export class PriceHistoryComponent implements OnInit {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    const params: HistoryQueryParams = {
-      page: targetPage,
-      page_size: this.pageSize(),
-    };
-
-    this.api
-      .get<Paginated<PriceHistoryEntry>>(`catalog/products/${id}/price-history/`, params)
+    this.catalogApi
+      .getProductPriceHistoryPaged(id, this.depotId(), {
+        page: targetPage,
+        page_size: this.pageSize(),
+      })
       .subscribe({
         next: (res) => {
           const list = Array.isArray(res?.results) ? res.results : [];
-          this.entries.set(list);
+          this.entries.set(list as unknown as PriceHistoryEntry[]);
           this.totalCount.set(res?.count ?? list.length);
           this.page.set(res?.page ?? targetPage);
           this.loading.set(false);
         },
-        error: (err: { message?: string; error?: { message?: string } }) => {
+        error: (err: ApiError) => {
           this.loading.set(false);
           this.errorMsg.set(
-            err?.message ??
-              err?.error?.message ??
-              "Impossible de charger l'historique des prix.",
+            isDepotMissing(err)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err.message || "Impossible de charger l'historique des prix.",
           );
         },
       });
@@ -512,11 +592,7 @@ export class PriceHistoryComponent implements OnInit {
       return `${label} : masqué`;
     }
 
-    const isNonAmount = NON_AMOUNT_FIELDS.has(fieldName);
-    const isAmount =
-      !isNonAmount &&
-      (AMOUNT_FIELDS.has(fieldName) || /prix|price|montant|tarif/i.test(label));
-
+    const isAmount = /prix|price|montant|tarif/i.test(label);
     const oldStr =
       ch?.old === null || ch?.old === undefined || ch?.old === ''
         ? '—'

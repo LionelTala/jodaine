@@ -11,7 +11,10 @@ import {
   CustomerOrdering,
   CustomerType,
   CustomersApiService,
+  isDepotMissing,
 } from '../../core/customers/customers.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { PageHeaderComponent } from '../../shared/page-header';
 
 interface CustomerTypeOption {
@@ -67,294 +70,352 @@ function formatCreatedDate(iso: string | null | undefined): string {
         title="Gestion de la clientèle"
         subtitle="Retrouvez et gérez les clients de Jodaine Africa."
       >
-        @if (canManageCustomers()) {
-          <a actions routerLink="/clients/nouveau" class="btn-primary-orange">
+        @if (canManageCustomers() && !needsDepot()) {
+          <a
+            actions
+            [routerLink]="['/clients/nouveau']"
+            [queryParams]="{ depot: depotId() ?? null }"
+            class="btn-primary-orange"
+          >
             Ajouter un client
           </a>
         }
       </app-page-header>
 
-      <div class="filters-card">
-        <div class="filters-grid">
-          <div class="field field--grow">
-            <label class="label" for="customer-search">Recherche</label>
-            <input
-              id="customer-search"
-              type="search"
-              class="input"
-              placeholder="Nom, téléphone, contact, ville, quartier..."
-              [value]="searchTerm()"
-              (input)="onSearchInput($event)"
-            />
-          </div>
-
-          <div class="field">
-            <label class="label" for="customer-type">Type de clientèle</label>
+      <div class="depot-bar">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="cust-depot" class="field-label">Dépôt</label>
             <select
-              id="customer-type"
-              class="select"
-              [value]="selectedType()"
-              (change)="onTypeChange($event)"
+              id="cust-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
             >
-              @for (opt of typeOptions; track opt.value) {
-                <option [value]="opt.value">{{ opt.label }}</option>
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
               }
             </select>
           </div>
-
-          <div class="field">
-            <label class="label" for="customer-city">Ville</label>
-            <input
-              id="customer-city"
-              type="text"
-              class="input"
-              placeholder="Ex. Douala, Yaoundé..."
-              [value]="selectedCity()"
-              (input)="onCityInput($event)"
-            />
-          </div>
-
-          <div class="field">
-            <label class="label" for="customer-status">Statut</label>
-            <select
-              id="customer-status"
-              class="select"
-              [value]="selectedStatus()"
-              (change)="onStatusChange($event)"
-            >
-              <option value="">Tous les statuts</option>
-              <option value="true">Actif</option>
-              <option value="false">Inactif</option>
-            </select>
-          </div>
-
-          <div class="field">
-            <label class="label" for="customer-ordering">Tri</label>
-            <select
-              id="customer-ordering"
-              class="select"
-              [value]="ordering()"
-              (change)="onOrderingChange($event)"
-            >
-              <option value="-created_at">Plus récents</option>
-              <option value="created_at">Plus anciens</option>
-              <option value="name">Nom (A → Z)</option>
-              <option value="-name">Nom (Z → A)</option>
-              <option value="city">Ville (A → Z)</option>
-              <option value="-city">Ville (Z → A)</option>
-            </select>
-          </div>
-        </div>
-
-        @if (hasActiveFilters()) {
-          <div class="filters-footer">
-            <span class="results-count">
-              {{ totalCount() }} {{ totalCount() > 1 ? 'clients trouvés' : 'client trouvé' }}
-            </span>
-            <button type="button" class="btn-link" (click)="resetFilters()">
-              Réinitialiser les filtres
-            </button>
-          </div>
-        } @else {
-          <div class="filters-footer">
-            <span class="results-count">
-              {{ totalCount() }} {{ totalCount() > 1 ? 'clients au total' : 'client au total' }}
-            </span>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
           </div>
         }
       </div>
 
-      @if (loading()) {
-        <div class="state-card" role="status" aria-live="polite">
-          <div class="spinner" aria-hidden="true"></div>
-          <p class="state-title">Chargement de la clientèle…</p>
-        </div>
-      } @else if (errorMsg(); as err) {
-        <div class="state-card state-card--error" role="alert">
-          <p class="state-title">Impossible de charger les clients</p>
-          <p class="state-desc">{{ err }}</p>
-          <button type="button" class="btn-secondary" (click)="reloadCurrent()">
-            Réessayer
-          </button>
-        </div>
-      } @else if (customers().length === 0) {
-        <div class="state-card">
-          <p class="state-title">Aucun client trouvé</p>
-          <p class="state-desc">
-            @if (hasActiveFilters()) {
-              Aucun client ne correspond aux critères de recherche ou de filtrage sélectionnés.
-            } @else {
-              Aucun client n'est encore enregistré dans la base.
-            }
-          </p>
-          @if (hasActiveFilters()) {
-            <button type="button" class="btn-secondary" (click)="resetFilters()">
-              Réinitialiser les filtres
-            </button>
-          } @else if (canManageCustomers()) {
-            <a routerLink="/clients/nouveau" class="btn-primary-orange">
-              Ajouter un client
-            </a>
-          }
+      @if (needsDepot()) {
+        <div class="state-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="state-desc">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
         </div>
       } @else {
-        <div class="desktop-table-wrap">
-          <table class="customers-table">
-            <thead>
-              <tr>
-                <th>Nom du client</th>
-                <th>Type</th>
-                <th>Téléphone</th>
-                <th>Localisation</th>
-                <th>Date d'ajout</th>
-                <th>Statut</th>
-                <th class="col-actions">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (customer of customers(); track customer.id) {
+        <div class="filters-card">
+          <div class="filters-grid">
+            <div class="field field--grow">
+              <label class="label" for="customer-search">Recherche</label>
+              <input
+                id="customer-search"
+                type="search"
+                class="input"
+                placeholder="Nom, téléphone, contact, ville, quartier..."
+                [value]="searchTerm()"
+                (input)="onSearchInput($event)"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="customer-type">Type de clientèle</label>
+              <select
+                id="customer-type"
+                class="select"
+                [value]="selectedType()"
+                (change)="onTypeChange($event)"
+              >
+                @for (opt of typeOptions; track opt.value) {
+                  <option [value]="opt.value">{{ opt.label }}</option>
+                }
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="label" for="customer-city">Ville</label>
+              <input
+                id="customer-city"
+                type="text"
+                class="input"
+                placeholder="Ex. Douala, Yaoundé..."
+                [value]="selectedCity()"
+                (input)="onCityInput($event)"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="customer-status">Statut</label>
+              <select
+                id="customer-status"
+                class="select"
+                [value]="selectedStatus()"
+                (change)="onStatusChange($event)"
+              >
+                <option value="">Tous les statuts</option>
+                <option value="true">Actif</option>
+                <option value="false">Inactif</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="label" for="customer-ordering">Tri</label>
+              <select
+                id="customer-ordering"
+                class="select"
+                [value]="ordering()"
+                (change)="onOrderingChange($event)"
+              >
+                <option value="-created_at">Plus récents</option>
+                <option value="created_at">Plus anciens</option>
+                <option value="name">Nom (A → Z)</option>
+                <option value="-name">Nom (Z → A)</option>
+                <option value="city">Ville (A → Z)</option>
+                <option value="-city">Ville (Z → A)</option>
+              </select>
+            </div>
+          </div>
+
+          @if (hasActiveFilters()) {
+            <div class="filters-footer">
+              <span class="results-count">
+                {{ totalCount() }} {{ totalCount() > 1 ? 'clients trouvés' : 'client trouvé' }}
+              </span>
+              <button type="button" class="btn-link" (click)="resetFilters()">
+                Réinitialiser les filtres
+              </button>
+            </div>
+          } @else {
+            <div class="filters-footer">
+              <span class="results-count">
+                {{ totalCount() }} {{ totalCount() > 1 ? 'clients au total' : 'client au total' }}
+              </span>
+            </div>
+          }
+        </div>
+
+        @if (loading()) {
+          <div class="state-card" role="status" aria-live="polite">
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="state-title">Chargement de la clientèle…</p>
+          </div>
+        } @else if (errorMsg(); as err) {
+          <div class="state-card state-card--error" role="alert">
+            <p class="state-title">Impossible de charger les clients</p>
+            <p class="state-desc">{{ err }}</p>
+            <button type="button" class="btn-secondary" (click)="reloadCurrent()">
+              Réessayer
+            </button>
+          </div>
+        } @else if (customers().length === 0) {
+          <div class="state-card">
+            <p class="state-title">Aucun client trouvé</p>
+            <p class="state-desc">
+              @if (hasActiveFilters()) {
+                Aucun client ne correspond aux critères de recherche ou de filtrage sélectionnés.
+              } @else {
+                Aucun client n'est encore enregistré dans ce dépôt.
+              }
+            </p>
+            @if (hasActiveFilters()) {
+              <button type="button" class="btn-secondary" (click)="resetFilters()">
+                Réinitialiser les filtres
+              </button>
+            } @else if (canManageCustomers()) {
+              <a
+                [routerLink]="['/clients/nouveau']"
+                [queryParams]="{ depot: depotId() ?? null }"
+                class="btn-primary-orange"
+              >
+                Ajouter un client
+              </a>
+            }
+          </div>
+        } @else {
+          <div class="desktop-table-wrap">
+            <table class="customers-table">
+              <thead>
                 <tr>
-                  <td class="cell-name">
-                    <a [routerLink]="['/clients', customer.id]" class="customer-link">
+                  <th>Nom du client</th>
+                  <th>Type</th>
+                  <th>Téléphone</th>
+                  <th>Localisation</th>
+                  <th>Date d'ajout</th>
+                  <th>Statut</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (customer of customers(); track customer.id) {
+                  <tr>
+                    <td class="cell-name">
+                      <a
+                        [routerLink]="['/clients', customer.id]"
+                        [queryParams]="{ depot: depotId() ?? null }"
+                        class="customer-link"
+                      >
+                        {{ customer.name }}
+                      </a>
+                      @if (customer.contact_name) {
+                        <span class="cell-sub">{{ customer.contact_name }}</span>
+                      }
+                    </td>
+                    <td>
+                      <span class="type-badge">{{ customer.customer_type_label }}</span>
+                    </td>
+                    <td class="cell-phone">
+                      <span>{{ customer.phone }}</span>
+                      @if (customer.phone_secondary) {
+                        <span class="cell-sub">{{ customer.phone_secondary }}</span>
+                      }
+                    </td>
+                    <td>
+                      <span>{{ customer.city }}</span>
+                      @if (customer.district) {
+                        <span class="cell-sub">{{ customer.district }}</span>
+                      }
+                    </td>
+                    <td>{{ formatDate(customer.created_at) }}</td>
+                    <td>
+                      <span
+                        class="status-badge"
+                        [class.status-badge--active]="customer.is_active"
+                        [class.status-badge--inactive]="!customer.is_active"
+                      >
+                        {{ customer.is_active ? 'Actif' : 'Inactif' }}
+                      </span>
+                    </td>
+                    <td class="col-actions">
+                      <div class="row-actions">
+                        <a
+                          [routerLink]="['/clients', customer.id]"
+                          [queryParams]="{ depot: depotId() ?? null }"
+                          class="action-btn"
+                        >
+                          Voir
+                        </a>
+                        @if (canManageCustomers()) {
+                          <a
+                            [routerLink]="['/clients', customer.id, 'modifier']"
+                            [queryParams]="{ depot: depotId() ?? null }"
+                            class="action-btn"
+                          >
+                            Modifier
+                          </a>
+                        }
+                      </div>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="mobile-cards">
+            @for (customer of customers(); track customer.id) {
+              <article class="customer-card">
+                <div class="customer-card__top">
+                  <div>
+                    <a
+                      [routerLink]="['/clients', customer.id]"
+                      [queryParams]="{ depot: depotId() ?? null }"
+                      class="customer-link customer-card__title"
+                    >
                       {{ customer.name }}
                     </a>
                     @if (customer.contact_name) {
-                      <span class="cell-sub">{{ customer.contact_name }}</span>
+                      <div class="cell-sub">{{ customer.contact_name }}</div>
                     }
-                  </td>
-                  <td>
-                    <span class="type-badge">{{ customer.customer_type_label }}</span>
-                  </td>
-                  <td class="cell-phone">
-                    <span>{{ customer.phone }}</span>
-                    @if (customer.phone_secondary) {
-                      <span class="cell-sub">{{ customer.phone_secondary }}</span>
-                    }
-                  </td>
-                  <td>
-                    <span>{{ customer.city }}</span>
-                    @if (customer.district) {
-                      <span class="cell-sub">{{ customer.district }}</span>
-                    }
-                  </td>
-                  <td>{{ formatDate(customer.created_at) }}</td>
-                  <td>
-                    <span
-                      class="status-badge"
-                      [class.status-badge--active]="customer.is_active"
-                      [class.status-badge--inactive]="!customer.is_active"
-                    >
-                      {{ customer.is_active ? 'Actif' : 'Inactif' }}
-                    </span>
-                  </td>
-                  <td class="col-actions">
-                    <div class="row-actions">
-                      <a [routerLink]="['/clients', customer.id]" class="action-btn">
-                        Voir
-                      </a>
-                      @if (canManageCustomers()) {
-                        <a
-                          [routerLink]="['/clients', customer.id, 'modifier']"
-                          class="action-btn"
-                        >
-                          Modifier
-                        </a>
+                  </div>
+                  <span
+                    class="status-badge"
+                    [class.status-badge--active]="customer.is_active"
+                    [class.status-badge--inactive]="!customer.is_active"
+                  >
+                    {{ customer.is_active ? 'Actif' : 'Inactif' }}
+                  </span>
+                </div>
+
+                <dl class="customer-card__meta">
+                  <div>
+                    <dt>Type</dt>
+                    <dd>{{ customer.customer_type_label }}</dd>
+                  </div>
+                  <div>
+                    <dt>Téléphone</dt>
+                    <dd>{{ customer.phone }}</dd>
+                  </div>
+                  <div>
+                    <dt>Localisation</dt>
+                    <dd>
+                      {{ customer.city }}
+                      @if (customer.district) {
+                        — {{ customer.district }}
                       }
-                    </div>
-                  </td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Date d'ajout</dt>
+                    <dd>{{ formatDate(customer.created_at) }}</dd>
+                  </div>
+                </dl>
 
-        <div class="mobile-cards">
-          @for (customer of customers(); track customer.id) {
-            <article class="customer-card">
-              <div class="customer-card__top">
-                <div>
-                  <a [routerLink]="['/clients', customer.id]" class="customer-link customer-card__title">
-                    {{ customer.name }}
-                  </a>
-                  @if (customer.contact_name) {
-                    <div class="cell-sub">{{ customer.contact_name }}</div>
-                  }
-                </div>
-                <span
-                  class="status-badge"
-                  [class.status-badge--active]="customer.is_active"
-                  [class.status-badge--inactive]="!customer.is_active"
-                >
-                  {{ customer.is_active ? 'Actif' : 'Inactif' }}
-                </span>
-              </div>
-
-              <dl class="customer-card__meta">
-                <div>
-                  <dt>Type</dt>
-                  <dd>{{ customer.customer_type_label }}</dd>
-                </div>
-                <div>
-                  <dt>Téléphone</dt>
-                  <dd>{{ customer.phone }}</dd>
-                </div>
-                <div>
-                  <dt>Localisation</dt>
-                  <dd>
-                    {{ customer.city }}
-                    @if (customer.district) {
-                      — {{ customer.district }}
-                    }
-                  </dd>
-                </div>
-                <div>
-                  <dt>Date d'ajout</dt>
-                  <dd>{{ formatDate(customer.created_at) }}</dd>
-                </div>
-              </dl>
-
-              <div class="customer-card__actions">
-                <a [routerLink]="['/clients', customer.id]" class="action-btn">
-                  Voir la fiche
-                </a>
-                @if (canManageCustomers()) {
+                <div class="customer-card__actions">
                   <a
-                    [routerLink]="['/clients', customer.id, 'modifier']"
+                    [routerLink]="['/clients', customer.id]"
+                    [queryParams]="{ depot: depotId() ?? null }"
                     class="action-btn"
                   >
-                    Modifier
+                    Voir la fiche
                   </a>
-                }
-              </div>
-            </article>
-          }
-        </div>
+                  @if (canManageCustomers()) {
+                    <a
+                      [routerLink]="['/clients', customer.id, 'modifier']"
+                      [queryParams]="{ depot: depotId() ?? null }"
+                      class="action-btn"
+                    >
+                      Modifier
+                    </a>
+                  }
+                </div>
+              </article>
+            }
+          </div>
 
-        @if (totalPages() > 1) {
-          <nav class="pagination-bar" aria-label="Pagination des clients">
-            <div class="pagination-info">
-              Page <strong>{{ currentPage() }}</strong> sur <strong>{{ totalPages() }}</strong>
-              ({{ totalCount() }} {{ totalCount() > 1 ? 'résultats' : 'résultat' }})
-            </div>
-            <div class="pagination-buttons">
-              <button
-                type="button"
-                class="btn-secondary btn-sm"
-                [disabled]="currentPage() <= 1"
-                (click)="goToPage(currentPage() - 1)"
-              >
-                Précédent
-              </button>
-              <button
-                type="button"
-                class="btn-secondary btn-sm"
-                [disabled]="currentPage() >= totalPages()"
-                (click)="goToPage(currentPage() + 1)"
-              >
-                Suivant
-              </button>
-            </div>
-          </nav>
+          @if (totalPages() > 1) {
+            <nav class="pagination-bar" aria-label="Pagination des clients">
+              <div class="pagination-info">
+                Page <strong>{{ currentPage() }}</strong> sur <strong>{{ totalPages() }}</strong>
+                ({{ totalCount() }} {{ totalCount() > 1 ? 'résultats' : 'résultat' }})
+              </div>
+              <div class="pagination-buttons">
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  [disabled]="currentPage() <= 1"
+                  (click)="goToPage(currentPage() - 1)"
+                >
+                  Précédent
+                </button>
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  [disabled]="currentPage() >= totalPages()"
+                  (click)="goToPage(currentPage() + 1)"
+                >
+                  Suivant
+                </button>
+              </div>
+            </nav>
+          }
         }
       }
     </section>
@@ -364,6 +425,49 @@ function formatCreatedDate(iso: string | null | undefined): string {
       display: flex;
       flex-direction: column;
       gap: 1.25rem;
+    }
+
+    .depot-bar {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .filter-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 14rem;
+    }
+
+    .field-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .field-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .btn-primary-orange {
@@ -774,7 +878,8 @@ function formatCreatedDate(iso: string | null | undefined): string {
 })
 export class CustomersListComponent implements OnInit, OnDestroy {
   private readonly customersApi = inject(CustomersApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
@@ -787,6 +892,17 @@ export class CustomersListComponent implements OnInit, OnDestroy {
 
   protected readonly canManageCustomers = computed<boolean>(() =>
     this.auth.hasPermission('customers.manage'),
+  );
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
   );
 
   protected readonly customers = signal<CustomerItem[]>([]);
@@ -816,6 +932,13 @@ export class CustomersListComponent implements OnInit, OnDestroy {
   );
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
     this.subscriptions.add(
       this.searchInput$.pipe(debounceTime(300)).subscribe((value) => {
         this.searchTerm.set(value);
@@ -832,6 +955,11 @@ export class CustomersListComponent implements OnInit, OnDestroy {
 
     this.subscriptions.add(
       this.route.queryParamMap.subscribe((params) => {
+        const qDepotRaw = params.get('depot');
+        const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+        const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+        this.depotId.set(nextDepotId);
+
         const rawSearch = (params.get('search') ?? '').trim();
         const rawType = (params.get('customer_type') ?? '').trim() as CustomerType;
         const rawCity = (params.get('city') ?? '').trim();
@@ -851,6 +979,14 @@ export class CustomersListComponent implements OnInit, OnDestroy {
         );
         this.currentPage.set(page);
 
+        if (this.needsDepot()) {
+          this.customers.set([]);
+          this.totalCount.set(0);
+          this.loading.set(false);
+          this.errorMsg.set(null);
+          return;
+        }
+
         this.fetchCustomers();
       }),
     );
@@ -858,6 +994,15 @@ export class CustomersListComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.subscriptions.unsubscribe();
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    this.updateQueryParams({ depot: valid, page: 1 });
   }
 
   protected onSearchInput(event: Event): void {
@@ -922,7 +1067,7 @@ export class CustomersListComponent implements OnInit, OnDestroy {
   }
 
   private updateQueryParams(changes: Record<string, string | number | null>): void {
-    this.router.navigate([], {
+    void this.router.navigate([], {
       relativeTo: this.route,
       queryParams: changes,
       queryParamsHandling: 'merge',
@@ -930,6 +1075,8 @@ export class CustomersListComponent implements OnInit, OnDestroy {
   }
 
   private fetchCustomers(): void {
+    if (this.needsDepot()) return;
+
     const query: CustomerListParams = {
       search: this.searchTerm(),
       customer_type: this.selectedType(),
@@ -943,7 +1090,7 @@ export class CustomersListComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    this.customersApi.list(query).subscribe({
+    this.customersApi.list(query, this.depotId()).subscribe({
       next: (res) => {
         this.customers.set(res.results ?? []);
         this.totalCount.set(typeof res.count === 'number' ? res.count : 0);
@@ -954,7 +1101,11 @@ export class CustomersListComponent implements OnInit, OnDestroy {
         this.loading.set(false);
       },
       error: (err: ApiError) => {
-        this.errorMsg.set(err?.message || 'Erreur lors du chargement des clients.');
+        this.errorMsg.set(
+          isDepotMissing(err)
+            ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+            : err?.message || 'Erreur lors du chargement des clients.',
+        );
         this.loading.set(false);
       },
     });

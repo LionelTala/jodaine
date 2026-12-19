@@ -1,35 +1,35 @@
 import { Injectable, inject } from '@angular/core';
-import { Observable, catchError, map, throwError } from 'rxjs';
+import { Observable, catchError, throwError } from 'rxjs';
 
+import { AuthService } from '../auth/auth.service';
+import { isDepotMissing } from '../catalog/catalog.api';
 import { toApiError } from '../models/api-error.model';
 import { ApiService } from '../services/api.service';
 
-// --- Nouvelle structure : par marque (ContainerType) ---
+// --- Structure contrat Laravel : PAR MARQUE (brand) ---
 
 export interface EmptyDashboardProduct {
-  product_id: number | string;
+  id: number | string;
   reference: string;
   name: string;
-  volume_cl: number | null;
-  units_per_pack: number;
-  theoretical_packs: number;
+  pack_label?: string | null;
+  packaging_type?: string | null;
+  units_per_pack?: number | null;
 }
 
-export interface EmptyDashboardContainer {
-  container_id: number | string;
-  brand_name: string;
-  is_active: boolean;
+export interface EmptyDashboardBrand {
+  brand: {
+    id: number | string;
+    name: string;
+    is_active: boolean;
+  };
   total_empty_bottles: number;
-  estimated_packs: number;
-  estimated_packs_basis: string;
-  products: EmptyDashboardProduct[];
+  products?: EmptyDashboardProduct[];
 }
 
 export interface EmptyDashboardResponse {
-  containers: EmptyDashboardContainer[];
+  brands: EmptyDashboardBrand[];
 }
-
-// --- Mouvements et comptages (inchangés) ---
 
 export type EmptyMovementKind =
   | 'OPENING'
@@ -49,10 +49,9 @@ export interface EmptyUserRef {
 export interface EmptyMovementItem {
   id: number | string;
   created_at: string;
-  kind: EmptyMovementKind;
+  kind: EmptyMovementKind | string;
   kind_label?: string;
-  container: { id: number | string; name: string };
-  product: { id: number | string; reference?: string | null; name: string } | null;
+  brand: { id: number | string; name: string };
   bottles_delta: number;
   balance_after: number;
   reason?: string | null;
@@ -65,7 +64,7 @@ export interface EmptyMovementItem {
 
 export interface EmptyCountItem {
   id: number | string;
-  container: { id: number | string; name: string };
+  brand: { id: number | string; name: string };
   theoretical_bottles: number;
   counted_bottles: number;
   variance_bottles: number;
@@ -84,7 +83,7 @@ export interface PaginatedResponse<T> {
 }
 
 export interface MovementsQuery {
-  container?: string | number;
+  brand?: string | number;
   kind?: string;
   date_from?: string;
   date_to?: string;
@@ -93,34 +92,38 @@ export interface MovementsQuery {
 }
 
 export interface CountsQuery {
-  container?: string | number;
+  brand?: string | number;
   with_variance?: boolean;
   page?: number;
   page_size?: number;
 }
 
 export interface OpeningPayload {
-  container: number | string;
+  brand: number | string;
   bottles: number;
+  depot_id?: number;
 }
 
 export interface ReturnToSupplierPayload {
-  container: number | string;
+  brand: number | string;
   bottles: number;
   reason?: string;
+  depot_id?: number;
 }
 
 export interface BreakagePayload {
-  container: number | string;
+  brand: number | string;
   bottles: number;
   reason: string;
+  depot_id?: number;
 }
 
 export interface AdjustmentPayload {
-  container: number | string;
+  brand: number | string;
   direction: 'IN' | 'OUT';
   bottles: number;
   reason: string;
+  depot_id?: number;
 }
 
 export interface ReverseMovementPayload {
@@ -128,125 +131,181 @@ export interface ReverseMovementPayload {
 }
 
 export interface CreateCountPayload {
-  container: number | string;
+  brand: number | string;
   counted_bottles: number;
   justification?: string;
+  depot_id?: number;
 }
 
-function normalizePaginated<T>(raw: unknown, fallbackPage = 1, fallbackSize = 10): PaginatedResponse<T> {
-  if (Array.isArray(raw)) {
-    return {
-      count: raw.length,
-      page: fallbackPage,
-      page_size: fallbackSize,
-      results: raw as T[],
-    };
-  }
-  const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-  const results = Array.isArray(obj['results']) ? (obj['results'] as T[]) : [];
-  const count = typeof obj['count'] === 'number' ? obj['count'] : results.length;
-  const page = typeof obj['page'] === 'number' ? obj['page'] : fallbackPage;
-  const pageSize = typeof obj['page_size'] === 'number' ? obj['page_size'] : fallbackSize;
-  return { count, page, page_size: pageSize, results };
-}
-
+/**
+ * Service emballages vides — multi-depot, contrat Laravel (par marque/brand).
+ *
+ * Convention : `depotId?: number | null` en DERNIER argument des methodes.
+ *  - Si depotId defini : ?depot=<id> sur GET, depot_id dans le body POST (ADMIN uniquement)
+ *  - Sinon : rien n'est ajoute (backend force user.depot pour EMPLOYEE)
+ */
 @Injectable({ providedIn: 'root' })
 export class EmptiesApiService {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
   private readonly base = 'stock/empties';
 
-  getDashboard(): Observable<EmptyDashboardResponse> {
+  private normalizeDepotId(depotId: number | null | undefined): number | null {
+    if (depotId === null || depotId === undefined) return null;
+    const n = typeof depotId === 'number' ? depotId : Number(depotId);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
+  }
+
+  private isAdminOrSuperAdmin(): boolean {
+    return this.auth.hasRole('ADMIN', 'SUPER_ADMIN');
+  }
+
+  private withDepotParam(
+    depotId: number | null | undefined,
+    extra?: Record<string, string | number | boolean>,
+  ): Record<string, string | number | boolean> {
+    const params: Record<string, string | number | boolean> = {};
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      params['depot'] = d;
+    }
+    if (extra) {
+      for (const [key, val] of Object.entries(extra)) {
+        if (val !== undefined && val !== null && val !== '') {
+          params[key] = val;
+        }
+      }
+    }
+    return params;
+  }
+
+  private withDepotId<T extends object>(
+    depotId: number | null | undefined,
+    body: T,
+  ): T {
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null && this.isAdminOrSuperAdmin()) {
+      return { ...body, depot_id: d };
+    }
+    return body;
+  }
+
+  // --- GET ---
+
+  getDashboard(depotId?: number | null): Observable<EmptyDashboardResponse> {
+    const params = this.withDepotParam(depotId);
     return this.api
-      .get<EmptyDashboardResponse>(`${this.base}/dashboard/`)
+      .get<EmptyDashboardResponse>(`${this.base}/dashboard/`, params)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  listMovements(query: MovementsQuery = {}): Observable<PaginatedResponse<EmptyMovementItem>> {
-    const params: Record<string, string | number> = {};
-    if (query.container !== undefined && query.container !== '') {
-      params['container'] = String(query.container);
+  listMovements(
+    query: MovementsQuery = {},
+    depotId?: number | null,
+  ): Observable<PaginatedResponse<EmptyMovementItem>> {
+    const extra: Record<string, string | number | boolean> = {};
+    if (query.brand !== undefined && query.brand !== '') {
+      extra['brand'] = String(query.brand);
     }
     if (query.kind && query.kind.trim()) {
-      params['kind'] = query.kind.trim();
+      extra['kind'] = query.kind.trim();
     }
     if (query.date_from && query.date_from.trim()) {
-      params['date_from'] = query.date_from.trim();
+      extra['date_from'] = query.date_from.trim();
     }
     if (query.date_to && query.date_to.trim()) {
-      params['date_to'] = query.date_to.trim();
+      extra['date_to'] = query.date_to.trim();
     }
-    if (query.page) {
-      params['page'] = query.page;
+    if (query.page) extra['page'] = query.page;
+    if (query.page_size) extra['page_size'] = query.page_size;
+
+    const params = this.withDepotParam(depotId, extra);
+    return this.api
+      .get<PaginatedResponse<EmptyMovementItem>>(`${this.base}/movements/`, params)
+      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
+  }
+
+  listCounts(
+    query: CountsQuery = {},
+    depotId?: number | null,
+  ): Observable<PaginatedResponse<EmptyCountItem>> {
+    const extra: Record<string, string | number | boolean> = {};
+    if (query.brand !== undefined && query.brand !== '') {
+      extra['brand'] = String(query.brand);
     }
-    if (query.page_size) {
-      params['page_size'] = query.page_size;
+    if (query.with_variance) {
+      extra['with_variance'] = 'true';
     }
-    return this.api.get<unknown>(`${this.base}/movements/`, params).pipe(
-      map((res) =>
-        normalizePaginated<EmptyMovementItem>(res, query.page ?? 1, query.page_size ?? 10),
-      ),
-      catchError((err: unknown) => throwError(() => toApiError(err))),
-    );
-  }
+    if (query.page) extra['page'] = query.page;
+    if (query.page_size) extra['page_size'] = query.page_size;
 
-  createOpening(payload: OpeningPayload): Observable<EmptyMovementItem> {
+    const params = this.withDepotParam(depotId, extra);
     return this.api
-      .post<EmptyMovementItem>(`${this.base}/opening/`, payload)
+      .get<PaginatedResponse<EmptyCountItem>>(`${this.base}/counts/`, params)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  createReturnToSupplier(payload: ReturnToSupplierPayload): Observable<EmptyMovementItem> {
+  // --- POST ---
+
+  createOpening(
+    payload: OpeningPayload,
+    depotId?: number | null,
+  ): Observable<EmptyMovementItem> {
+    const body = this.withDepotId(depotId, payload);
     return this.api
-      .post<EmptyMovementItem>(`${this.base}/returns-to-supplier/`, payload)
+      .post<EmptyMovementItem>(`${this.base}/opening/`, body)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  createBreakage(payload: BreakagePayload): Observable<EmptyMovementItem> {
+  createReturnToSupplier(
+    payload: ReturnToSupplierPayload,
+    depotId?: number | null,
+  ): Observable<EmptyMovementItem> {
+    const body = this.withDepotId(depotId, payload);
     return this.api
-      .post<EmptyMovementItem>(`${this.base}/breakage/`, payload)
+      .post<EmptyMovementItem>(`${this.base}/returns-to-supplier/`, body)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  createAdjustment(payload: AdjustmentPayload): Observable<EmptyMovementItem> {
+  createBreakage(
+    payload: BreakagePayload,
+    depotId?: number | null,
+  ): Observable<EmptyMovementItem> {
+    const body = this.withDepotId(depotId, payload);
     return this.api
-      .post<EmptyMovementItem>(`${this.base}/adjustments/`, payload)
+      .post<EmptyMovementItem>(`${this.base}/breakage/`, body)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  reverseMovement(id: number | string, payload: ReverseMovementPayload): Observable<EmptyMovementItem> {
+  createAdjustment(
+    payload: AdjustmentPayload,
+    depotId?: number | null,
+  ): Observable<EmptyMovementItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api
+      .post<EmptyMovementItem>(`${this.base}/adjustments/`, body)
+      .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
+  }
+
+  reverseMovement(
+    id: number | string,
+    payload: ReverseMovementPayload,
+  ): Observable<EmptyMovementItem> {
     return this.api
       .post<EmptyMovementItem>(`${this.base}/movements/${id}/reverse/`, payload)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
 
-  listCounts(query: CountsQuery = {}): Observable<PaginatedResponse<EmptyCountItem>> {
-    const params: Record<string, string | number> = {};
-    if (query.container !== undefined && query.container !== '') {
-      params['container'] = String(query.container);
-    }
-    if (query.with_variance) {
-      params['with_variance'] = 'true';
-    }
-    if (query.page) {
-      params['page'] = query.page;
-    }
-    if (query.page_size) {
-      params['page_size'] = query.page_size;
-    }
-    return this.api.get<unknown>(`${this.base}/counts/`, params).pipe(
-      map((res) => normalizePaginated<EmptyCountItem>(res, query.page ?? 1, query.page_size ?? 10)),
-      catchError((err: unknown) => throwError(() => toApiError(err))),
-    );
-  }
-
-  createCount(payload: CreateCountPayload): Observable<EmptyCountItem> {
+  createCount(
+    payload: CreateCountPayload,
+    depotId?: number | null,
+  ): Observable<EmptyCountItem> {
+    const body = this.withDepotId(depotId, payload);
     return this.api
-      .post<EmptyCountItem>(`${this.base}/counts/`, payload)
+      .post<EmptyCountItem>(`${this.base}/counts/`, body)
       .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
   }
-  deleteContainer(id: number | string): Observable<void> {
-  return this.api
-    .delete<void>(`${this.base}/containers/${id}/`)
-    .pipe(catchError((err: unknown) => throwError(() => toApiError(err))));
 }
-}
+
+// Re-export
+export { isDepotMissing };

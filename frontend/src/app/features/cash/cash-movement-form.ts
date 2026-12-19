@@ -1,7 +1,8 @@
-import {
+﻿import {
   ChangeDetectionStrategy,
   Component,
   HostListener,
+  OnInit,
   computed,
   effect,
   inject,
@@ -9,8 +10,9 @@ import {
   output,
   signal,
 } from '@angular/core';
-import { FormsModule } from '@angular/forms'; // <-- AJOUT ICI
+import { FormsModule } from '@angular/forms';
 
+import { AuthService } from '../../core/auth/auth.service';
 import {
   CASH_EXPENSE_CATEGORY_OPTIONS,
   CashApiService,
@@ -18,7 +20,9 @@ import {
   CashExpenseCategory,
   CashMovement,
 } from '../../core/cash/cash.api';
+import { Depot } from '../../core/models/depot.model';
 import { ApiError } from '../../core/orders/orders.api';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
@@ -49,7 +53,7 @@ function normalizeDecimalAmountInput(raw: string): string | null {
 @Component({
   selector: 'app-cash-movement-form',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [FormsModule], // <-- AJOUT ICI
+  imports: [FormsModule],
   template: `
     <div
       class="cash-form-backdrop"
@@ -95,6 +99,30 @@ function normalizeDecimalAmountInput(raw: string): string | null {
         }
 
         <form class="jd-form-grid" (ngSubmit)="onSubmit()" novalidate>
+          @if (isAdmin()) {
+            <div class="jd-field jd-field--span2">
+              <label class="jd-label" for="cm-depot">
+                Dépôt <span class="req">*</span>
+              </label>
+              <select
+                id="cm-depot"
+                class="jd-control"
+                [class.jd-control--invalid]="!!depotError()"
+                [value]="selectedDepotId() ?? ''"
+                (change)="onDepotChange($event)"
+                [disabled]="submitting()"
+              >
+                <option value="">— Sélectionner un dépôt —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+              @if (depotError(); as err) {
+                <span class="jd-field-error">{{ err }}</span>
+              }
+            </div>
+          }
+
           <div class="jd-field">
             <label class="jd-label" for="cm-amount">
               Montant (FCFA) <span class="req">*</span>
@@ -470,16 +498,27 @@ function normalizeDecimalAmountInput(raw: string): string | null {
     }
   `],
 })
-export class CashMovementFormComponent {
+export class CashMovementFormComponent implements OnInit {
   private readonly cashApi = inject(CashApiService);
+  private readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
 
   readonly direction = input<CashDirection>('IN');
+  readonly depotId = input<number | null>(null);
   readonly created = output<CashMovement>();
   readonly close = output<void>();
 
   protected readonly expenseCategories = CASH_EXPENSE_CATEGORY_OPTIONS;
   protected readonly isExpense = computed<boolean>(() => this.direction() === 'OUT');
+  protected readonly isAdmin = computed<boolean>(() => {
+    const u = this.auth.user();
+    if (!u) return false;
+    return u.role === 'ADMIN' || u.role === 'SUPER_ADMIN';
+  });
+
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly selectedDepotId = signal<number | null>(null);
 
   protected readonly amount = signal<string>('');
   protected readonly expenseCategory = signal<CashExpenseCategory>('TRANSPORT');
@@ -493,12 +532,39 @@ export class CashMovementFormComponent {
   protected readonly categoryError = signal<string | null>(null);
   protected readonly descriptionError = signal<string | null>(null);
   protected readonly attachmentError = signal<string | null>(null);
+  protected readonly depotError = signal<string | null>(null);
 
   constructor() {
     effect(() => {
       this.direction();
       this.resetFormState();
     });
+
+    effect(() => {
+      const incoming = this.depotId();
+      const current = this.selectedDepotId();
+      if (incoming !== null && current === null && this.isAdmin()) {
+        this.selectedDepotId.set(incoming);
+      }
+    });
+  }
+
+  ngOnInit(): void {
+    if (this.isAdmin()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => {
+          const list = res.results ?? [];
+          this.depots.set(list);
+          const fromInput = this.depotId();
+          if (fromInput !== null && list.some((d) => d.id === fromInput)) {
+            this.selectedDepotId.set(fromInput);
+          }
+        },
+        error: () => {
+          this.depots.set([]);
+        },
+      });
+    }
   }
 
   @HostListener('document:keydown.escape')
@@ -529,6 +595,15 @@ export class CashMovementFormComponent {
     this.categoryError.set(null);
     this.descriptionError.set(null);
     this.attachmentError.set(null);
+    this.depotError.set(null);
+  }
+
+  protected onDepotChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value;
+    const parsed = val ? Number.parseInt(val, 10) : null;
+    const valid = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    this.selectedDepotId.set(valid);
+    this.depotError.set(null);
   }
 
   protected onAmountInput(event: Event): void {
@@ -600,12 +675,6 @@ export class CashMovementFormComponent {
   }
 
   protected onSubmit(): void {
-    // Pour vérifier que la fonction est bien appelée (tu peux l'enlever après)
-    console.log('[FORM] onSubmit appelé avec :', {
-      amount: this.amount(),
-      isExpense: this.isExpense()
-    });
-
     if (this.submitting()) return;
     this.clearErrors();
 
@@ -617,22 +686,31 @@ export class CashMovementFormComponent {
       hasClientError = true;
     }
 
+    if (this.isAdmin() && this.selectedDepotId() === null) {
+      this.depotError.set('Veuillez sélectionner un dépôt.');
+      hasClientError = true;
+    }
+
     if (hasClientError || !normalizedAmount) {
       this.globalError.set('Veuillez corriger les champs signalés avant d’enregistrer.');
       return;
     }
 
     this.submitting.set(true);
+    const payloadDepotId = this.isAdmin() ? this.selectedDepotId() : null;
 
     if (this.isExpense()) {
       this.cashApi
-        .createCashOut({
-          amount: normalizedAmount,
-          expense_category: this.expenseCategory(),
-          description: this.description().trim() || undefined,
-          date: this.date() || undefined,
-          attachment: this.attachment(),
-        })
+        .createCashOut(
+          {
+            amount: normalizedAmount,
+            expense_category: this.expenseCategory(),
+            description: this.description().trim() || undefined,
+            date: this.date() || undefined,
+            attachment: this.attachment(),
+          },
+          payloadDepotId,
+        )
         .subscribe({
           next: (createdMv) => {
             this.submitting.set(false);
@@ -643,12 +721,15 @@ export class CashMovementFormComponent {
         });
     } else {
       this.cashApi
-        .createCashIn({
-          amount: normalizedAmount,
-          description: this.description().trim() || undefined,
-          date: this.date() || undefined,
-          attachment: this.attachment(),
-        })
+        .createCashIn(
+          {
+            amount: normalizedAmount,
+            description: this.description().trim() || undefined,
+            date: this.date() || undefined,
+            attachment: this.attachment(),
+          },
+          payloadDepotId,
+        )
         .subscribe({
           next: (createdMv) => {
             this.submitting.set(false);
@@ -666,6 +747,12 @@ export class CashMovementFormComponent {
 
     if (Array.isArray(fieldErrors['amount']) && fieldErrors['amount'].length > 0) {
       this.amountError.set(fieldErrors['amount'].join(' '));
+    }
+    if (Array.isArray(fieldErrors['depot']) && fieldErrors['depot'].length > 0) {
+      this.depotError.set(fieldErrors['depot'].join(' '));
+    }
+    if (Array.isArray(fieldErrors['depot_id']) && fieldErrors['depot_id'].length > 0) {
+      this.depotError.set(fieldErrors['depot_id'].join(' '));
     }
     if (
       Array.isArray(fieldErrors['expense_category']) &&

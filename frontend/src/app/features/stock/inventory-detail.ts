@@ -1,5 +1,5 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Subject, Subscription, debounceTime } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
@@ -32,7 +32,7 @@ function formatDateFr(iso: string | null | undefined): string {
 
 @Component({
   selector: 'app-inventory-detail',
-  imports: [PageHeaderComponent, ModalComponent],
+  imports: [RouterLink, PageHeaderComponent, ModalComponent],
   template: `
     <section class="inv-detail-page">
       <app-page-header
@@ -41,6 +41,14 @@ function formatDateFr(iso: string | null | undefined): string {
       >
         @if (inventory(); as inv) {
           <div actions class="header-actions-row">
+            <a
+              class="btn-secondary"
+              [routerLink]="['/stock/inventaires']"
+              [queryParams]="{ depot: depotId() ?? null }"
+            >
+              Retour à la liste
+            </a>
+
             <span class="status-pill" [class]="'st-' + inv.status">
               {{ inv.status_label || inv.status }}
             </span>
@@ -829,6 +837,8 @@ export class InventoryDetailComponent implements OnInit, OnDestroy {
     this.auth.hasPermission('stock.inventory_validate'),
   );
 
+  protected readonly depotId = signal<number | null>(null);
+
   protected readonly inventoryId = signal<string>('');
   protected readonly inventory = signal<InventoryItem | null>(null);
   protected readonly errorMsg = signal<string | null>(null);
@@ -877,6 +887,10 @@ export class InventoryDetailComponent implements OnInit, OnDestroy {
     const id = String(this.route.snapshot.paramMap.get('id') ?? '');
     this.inventoryId.set(id);
 
+    const qDepotRaw = this.route.snapshot.queryParamMap.get('depot');
+    const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+    this.depotId.set(Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null);
+
     this.searchSub = this.search$.pipe(debounceTime(300)).subscribe(() => {
       this.page.set(1);
       this.loadLines();
@@ -895,7 +909,7 @@ export class InventoryDetailComponent implements OnInit, OnDestroy {
   protected loadInventory(): void {
     const id = this.inventoryId();
     if (!id) return;
-    this.invApi.getInventory(id).subscribe({
+    this.invApi.getInventory(id, this.depotId()).subscribe({
       next: (inv) => {
         this.inventory.set(inv);
       },
@@ -918,7 +932,7 @@ export class InventoryDetailComponent implements OnInit, OnDestroy {
         state: this.lineState(),
         page: this.page(),
         page_size: this.pageSize(),
-      })
+      }, this.depotId())
       .subscribe({
         next: (res) => {
           this.lines.set(res?.results ?? []);

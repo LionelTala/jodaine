@@ -75,6 +75,14 @@ import { LayoutStateService } from './layout-state';
       </div>
 
       <div class="app-header__right">
+        @if (auth.user(); as currentUser) {
+          @if (currentUser.depot) {
+            <span class="depot-badge" title="Dépôt rattaché">
+              {{ currentUser.depot.code + ' — ' + currentUser.depot.name }}
+            </span>
+          }
+        }
+
         <div class="popover-wrap">
           <button
             type="button"
@@ -150,6 +158,12 @@ import { LayoutStateService } from './layout-state';
                   >
                     {{ roleLabel() }}
                   </span>
+                  <div class="identity-depot">
+                    Dépôt :
+                    <strong>
+                      {{ currentUser.depot ? currentUser.depot.code + ' — ' + currentUser.depot.name : 'Aucun (global)' }}
+                    </strong>
+                  </div>
                 </div>
 
                 <div class="user-dropdown__divider"></div>
@@ -223,15 +237,6 @@ import { LayoutStateService } from './layout-state';
       background: var(--jd-bg);
     }
 
-    .menu-btn:focus-visible,
-    .icon-btn:focus-visible,
-    .user-btn:focus-visible,
-    .breadcrumb__link:focus-visible,
-    .dropdown-item:focus-visible {
-      outline: 2px solid var(--jd-orange);
-      outline-offset: 2px;
-    }
-
     .header-icon {
       width: 24px;
       height: 24px;
@@ -265,11 +270,6 @@ import { LayoutStateService } from './layout-state';
       white-space: nowrap;
     }
 
-    .breadcrumb__link:hover {
-      color: var(--jd-blue);
-      text-decoration: underline;
-    }
-
     .breadcrumb__current {
       color: var(--jd-text);
       font-weight: 700;
@@ -301,6 +301,29 @@ import { LayoutStateService } from './layout-state';
       flex-shrink: 0;
     }
 
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.38rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg);
+      border: 1px solid var(--jd-border);
+      font-size: 0.8rem;
+      font-weight: 600;
+      color: var(--jd-navy);
+      white-space: nowrap;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0 0 0 0);
+      white-space: nowrap;
+    }
+
     .popover-wrap {
       position: relative;
     }
@@ -323,7 +346,6 @@ import { LayoutStateService } from './layout-state';
       padding: 0.5rem 0.6rem;
       font-size: 0.85rem;
       color: var(--jd-muted);
-      border-radius: 8px;
     }
 
     .user-btn {
@@ -339,10 +361,6 @@ import { LayoutStateService } from './layout-state';
       font-family: inherit;
     }
 
-    .user-btn:hover {
-      background: var(--jd-bg);
-    }
-
     .avatar-badge {
       display: inline-flex;
       align-items: center;
@@ -354,7 +372,6 @@ import { LayoutStateService } from './layout-state';
       color: #ffffff;
       font-size: 0.78rem;
       font-weight: 700;
-      flex-shrink: 0;
     }
 
     .user-meta {
@@ -385,7 +402,7 @@ import { LayoutStateService } from './layout-state';
       position: absolute;
       right: 0;
       top: calc(100% + 0.5rem);
-      min-width: 15.5rem;
+      min-width: 16rem;
       background: var(--jd-card);
       border: 1px solid var(--jd-border);
       border-radius: 12px;
@@ -408,6 +425,12 @@ import { LayoutStateService } from './layout-state';
       font-size: 0.78rem;
       color: var(--jd-muted);
       margin-bottom: 0.35rem;
+    }
+
+    .identity-depot {
+      margin-top: 0.45rem;
+      font-size: 0.78rem;
+      color: var(--jd-muted);
     }
 
     .role-pill {
@@ -470,6 +493,7 @@ import { LayoutStateService } from './layout-state';
         padding: 0 1rem;
       }
 
+      .depot-badge,
       .user-meta,
       .caret-icon {
         display: none;
@@ -486,6 +510,7 @@ export class HeaderComponent {
 
   protected readonly notificationsOpen = signal(false);
   protected readonly userMenuOpen = signal(false);
+
 
   protected readonly menuExpanded = computed(() => {
     const mode = this.layout.mode();
@@ -525,6 +550,7 @@ export class HeaderComponent {
     return all;
   });
 
+
   constructor() {
     this.router.events
       .pipe(filter((event) => event instanceof NavigationEnd))
@@ -532,6 +558,7 @@ export class HeaderComponent {
         this.closeMenus();
       });
   }
+
 
   @HostListener('document:click', ['$event'])
   protected onDocumentClick(event: MouseEvent): void {

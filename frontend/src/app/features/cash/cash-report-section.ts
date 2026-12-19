@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+﻿import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 
 import {
   CASH_EXPENSE_CATEGORY_OPTIONS,
@@ -454,6 +454,7 @@ export class CashReportSectionComponent {
   private readonly toast = inject(ToastService);
 
   readonly initialFilters = input<CashMovementsQuery>({});
+  readonly depotId = input<number | null>(null);
   readonly close = output<void>();
 
   protected readonly paymentMethods = CASH_PAYMENT_METHOD_OPTIONS;
@@ -603,7 +604,7 @@ export class CashReportSectionComponent {
     this.downloadingPdf.set(true);
     this.downloadError.set(null);
 
-    this.cashApi.downloadReportPdf(this.currentQuery()).subscribe({
+    this.cashApi.downloadReportPdf(this.currentQuery(), this.depotId()).subscribe({
       next: (blob: Blob) => {
         this.downloadingPdf.set(false);
         const pdfBlob =
@@ -638,7 +639,7 @@ export class CashReportSectionComponent {
         ...query,
         page: 1,
         page_size: 100,
-      })
+      }, this.depotId())
       .subscribe({
         next: (res) => {
           this.previewItems.set(res.results ?? []);
@@ -654,3 +655,5 @@ export class CashReportSectionComponent {
       });
   }
 }
+
+

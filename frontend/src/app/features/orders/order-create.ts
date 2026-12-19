@@ -1,5 +1,8 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 
 import { AuthService } from '../../core/auth/auth.service';
 import { CatalogApiService } from '../../core/catalog/catalog.api';
@@ -154,12 +157,27 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
         title="Nouvelle commande"
         subtitle="Sélectionnez un client actif, composez le panier et confirmez le paiement intégral."
       >
-        <a actions routerLink="/commandes" class="btn-secondary">
-          Retour aux commandes
-        </a>
+        <div actions class="header-actions">
+          @if (showDepotSelector() && !needsDepot()) {
+            <div class="depot-slot">
+              <label for="order-depot" class="depot-label">Dépôt</label>
+              <select id="order-depot" class="depot-select" [value]="depotId() ?? ''" (change)="onDepotChange($event)">
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (!showDepotSelector() && auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+          <a [routerLink]="['/commandes']" [queryParams]="{ depot: depotId() ?? null }" class="btn-secondary">
+            Retour aux commandes
+          </a>
+        </div>
       </app-page-header>
 
-      @if (!canCreate()) {
+      @if (needsDepot()) { <div class="state-card" role="status"><p class="state-title">Veuillez sélectionner un dépôt pour créer une commande.</p><p class="state-desc">Utilisez le sélecteur « Dépôt » ci-dessus.</p></div> } @else if (!canCreate()) {
         <div class="state-card state-card--error" role="alert">
           <p class="state-title">Accès non autorisé</p>
           <p class="state-desc">
@@ -682,14 +700,32 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
               </div>
             </dl>
 
-            <button
-              type="button"
-              class="btn-primary-orange btn-submit-order"
-              [disabled]="submittingOrder()"
-              (click)="submitOrder()"
-            >
-              {{ submittingOrder() ? 'Enregistrement en cours…' : 'Enregistrer la commande' }}
-            </button>
+            <div class="payment-init-section">
+  <h3 class="payment-init-title">Paiement</h3>
+  <div class="field">
+    <label class="label" for="order-advance-amount">Montant avancé (laisser vide si tout payé)</label>
+    <input
+      id="order-advance-amount"
+      type="text"
+      inputmode="decimal"
+      class="input"
+      placeholder="Ex. 50 000"
+      [value]="advanceAmountInput()"
+      (input)="onAdvanceAmountInput($event)"
+    />
+    @if (advanceAmountError(); as aErr) {
+      <p class="field-error" role="alert">{{ aErr }}</p>
+    }
+  </div>
+  <button
+    type="button"
+    class="btn-primary-orange btn-submit-order"
+    [disabled]="submittingOrder()"
+    (click)="submitOrder()"
+  >
+    {{ submittingOrder() ? 'Enregistrement en cours…' : 'Confirmer' }}
+  </button>
+</div>
           </aside>
         </div>
       }
@@ -839,6 +875,12 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
       flex-direction: column;
       gap: 1.25rem;
     }
+
+    .header-actions { display: flex; align-items: flex-end; gap: 0.6rem; flex-wrap: wrap; }
+    .depot-slot { display: flex; flex-direction: column; gap: 0.25rem; min-width: 14rem; }
+    .depot-label { font-size: 0.75rem; font-weight: 600; color: var(--jd-muted, #5b6b82); }
+    .depot-select { border: 1px solid var(--jd-border, #e3e8f0); border-radius: 8px; background: #ffffff; color: var(--jd-text, #1f2a44); padding: 0.5rem 0.7rem; font-size: 0.88rem; font-family: inherit; cursor: pointer; }
+    .depot-badge { display: inline-flex; align-items: center; padding: 0.42rem 0.65rem; border-radius: 8px; background: var(--jd-bg, #f4f7fc); border: 1px solid var(--jd-border, #e3e8f0); font-size: 0.82rem; font-weight: 600; color: var(--jd-navy, #0a2a66); white-space: nowrap; }
 
     .create-layout {
       display: grid;
@@ -1344,6 +1386,54 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
       font-weight: 600;
     }
 
+    .payment-init-section {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      padding: 0.75rem 0.9rem;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+    }
+    .payment-init-title {
+      margin: 0 0 0.3rem;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .payment-buttons-row {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .payment-advance-box {
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      padding: 0.75rem 0.9rem;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+    }
+
+    .btn-success {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.56rem 1rem;
+      border-radius: 8px;
+      border: 1px solid #16a34a;
+      background: #16a34a;
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .btn-success:hover:not(:disabled) { filter: brightness(0.95); }
+    .btn-success:disabled { opacity: 0.55; cursor: not-allowed; }
+
     .summary-row dd {
       margin: 0;
       color: #0f172a;
@@ -1549,18 +1639,18 @@ function normalizeDecimalString(raw: string | number | null | undefined): string
     }
   `],
 })
-export class OrderCreateComponent implements OnInit {
+export class OrderCreateComponent implements OnInit, OnDestroy {
   private readonly customersApi = inject(CustomersApiService);
   private readonly ordersApi = inject(OrdersApiService);
   private readonly catalogApi = inject(CatalogApiService) as unknown as {
-    getProducts?: (params?: Record<string, unknown>) => unknown;
-    listProducts?: (params?: Record<string, unknown>) => unknown;
+    getProducts?: (params?: Record<string, unknown>, depotId?: number | null) => unknown;
+    listProducts?: (params?: Record<string, unknown>, depotId?: number | null) => unknown;
   };
   private readonly stockApi = inject(StockApiService) as unknown as {
-    getStockLevels?: (params?: Record<string, unknown>) => unknown;
-    listStock?: (params?: Record<string, unknown>) => unknown;
+    getStockLevels?: (params?: Record<string, unknown>, depotId?: number | null) => unknown;
+    listStock?: (params?: Record<string, unknown>, depotId?: number | null) => unknown;
   };
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly router = inject(Router);
 
@@ -1570,6 +1660,30 @@ export class OrderCreateComponent implements OnInit {
   protected readonly canCreate = computed<boolean>(() =>
     this.auth.hasPermission('orders.create'),
   );
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
+
+  protected readonly paymentMode = signal<'NONE' | 'AVANCE'>('NONE');
+  protected readonly advanceAmountInput = signal<string>('');
+  protected readonly advanceAmountError = signal<string | null>(null);
+
+  protected readonly initialPaymentInput = signal<string>('');
+  protected readonly initialPaymentError = signal<string | null>(null);
+  protected readonly paymentMethodInput = signal<string>('');
+  protected readonly paymentNoteInput = signal<string>('');
+
+  private readonly destroy$ = new Subject<void>();
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
 
   protected readonly customerQuery = signal<string>('');
   protected readonly activeCustomers = signal<CustomerItem[]>([]);
@@ -1690,13 +1804,220 @@ export class OrderCreateComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    if (this.canCreate()) {
-      this.loadActiveCustomers('');
-      this.loadCatalogAndStock();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
     }
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
+      if (this.needsDepot()) {
+        this.activeCustomers.set([]);
+        this.products.set([]);
+        return;
+      }
+
+      if (this.canCreate()) {
+        this.loadActiveCustomers(this.customerQuery());
+        this.loadCatalogAndStock();
+      }
+    });
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+    this.selectedCustomer.set(null);
+    this.stagedProduct.set(null);
+    this.cartLines.set([]);
+    this.initialPaymentInput.set('');
+    this.initialPaymentError.set(null);
+    this.paymentMethodInput.set('');
+    this.paymentNoteInput.set('');
+  }
+
+  protected onInitialPaymentInput(event: Event): void {
+    this.initialPaymentInput.set((event.target as HTMLInputElement).value);
+    this.initialPaymentError.set(null);
+  }
+
+  protected onPaymentMethodInput(event: Event): void {
+    this.paymentMethodInput.set((event.target as HTMLInputElement).value);
+  }
+
+  protected onPaymentNoteInput(event: Event): void {
+    this.paymentNoteInput.set((event.target as HTMLInputElement).value);
+  }
+
+  protected enterAdvanceMode(): void {
+    this.paymentMode.set('AVANCE');
+    this.advanceAmountInput.set('');
+    this.advanceAmountError.set(null);
+  }
+
+  protected cancelAdvanceMode(): void {
+    this.paymentMode.set('NONE');
+    this.advanceAmountInput.set('');
+    this.advanceAmountError.set(null);
+  }
+
+  protected onAdvanceAmountInput(event: Event): void {
+    this.advanceAmountInput.set((event.target as HTMLInputElement).value);
+    this.advanceAmountError.set(null);
+  }
+
+  protected submitOrderUnpaid(): void {
+    this.submitOrderWithMode('none');
+  }
+
+  protected submitOrderPaidFull(): void {
+    this.submitOrderWithMode('paid_full');
+  }
+
+  protected submitOrderWithAdvance(): void {
+    const raw = this.advanceAmountInput().trim();
+    if (!raw || !/^\\d+(\\.\\d+)?$/.test(raw)) {
+      this.advanceAmountError.set('Le montant doit etre un nombre strictement positif.');
+      return;
+    }
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n <= 0) {
+      this.advanceAmountError.set('Le montant doit etre un nombre strictement positif.');
+      return;
+    }
+    this.submitOrderWithMode('advance');
   }
 
   protected submitOrder(): void {
+  if (this.submittingOrder()) return;
+  this.submitGlobalError.set(null);
+  this.stockOrEmptiesErrors.set([]);
+  this.emptiesErrorMessages.set([]);
+  this.customerFieldError.set(null);
+  this.cartFieldError.set(null);
+  this.advanceAmountError.set(null);
+
+  let hasClientError = false;
+  const customer = this.selectedCustomer();
+  if (!customer) {
+    this.customerFieldError.set('Veuillez sélectionner un client actif.');
+    hasClientError = true;
+  }
+  const lines = this.cartLines();
+  if (lines.length === 0) {
+    this.cartFieldError.set('Ajoutez au moins un produit au panier avant d’enregistrer.');
+    hasClientError = true;
+  }
+
+  const payloadLines: OrderCreateLinePayload[] = [];
+  for (const line of lines) {
+    const qty = Math.floor(line.quantity);
+    const priceScaled = parseDecimalToScaled(line.appliedUnitPriceInput, 2);
+    const priceStr = normalizeDecimalString(line.appliedUnitPriceInput);
+    if (!Number.isFinite(qty) || qty <= 0 || priceScaled === null || priceScaled <= 0n || !priceStr) {
+      this.cartFieldError.set('Vérifiez la quantité et le prix accordé sur « ' + line.productName + ' ».');
+      hasClientError = true;
+      break;
+    }
+    payloadLines.push({ product: line.productId, format: line.format, quantity: qty, applied_unit_price: priceStr });
+  }
+
+  if (hasClientError || !customer) {
+    this.submitGlobalError.set('Veuillez corriger les éléments signalés avant d’enregistrer.');
+    return;
+  }
+
+  const combinedNotes = this.emptyReturnObservation().trim()
+    ? 'Retours : ' + this.emptyReturnObservation().trim()
+    : '';
+
+  const rawAdv = this.advanceAmountInput().trim();
+  let paidFull = false;
+  let initialPayment: number | undefined;
+  if (rawAdv !== '') {
+    if (!/^\d+(\.\d+)?$/.test(rawAdv)) {
+      this.advanceAmountError.set('Le montant doit être un nombre strictement positif.');
+      return;
+    }
+    const advNum = Number(rawAdv);
+    if (!Number.isFinite(advNum) || advNum <= 0) {
+      this.advanceAmountError.set('Le montant doit être un nombre strictement positif.');
+      return;
+    }
+    const totalScaled = parseDecimalToScaled(this.totalPaidFormatted(), 2) ?? 0n;
+    const advScaled = BigInt(Math.round(advNum * 100));
+    if (advScaled >= totalScaled) {
+      paidFull = true;
+    } else {
+      initialPayment = advNum;
+    }
+  } else {
+    paidFull = true;
+  }
+
+  const method = this.paymentMethodInput().trim();
+  const payNote = this.paymentNoteInput().trim();
+
+  this.submittingOrder.set(true);
+  const payload = {
+    customer: customer.id,
+    notes: combinedNotes || undefined,
+    lines: payloadLines,
+    ...(paidFull ? { paid_full: true } : {}),
+    ...(initialPayment !== undefined ? { initial_payment: initialPayment } : {}),
+    ...(method ? { payment_method: method } : {}),
+    ...(payNote ? { payment_note: payNote } : {}),
+  };
+
+  this.ordersApi.create(payload, this.depotId()).subscribe({
+    next: (createdOrder) => {
+      this.submittingOrder.set(false);
+      this.advanceAmountInput.set('');
+      this.advanceAmountError.set(null);
+      this.toast.success('Commande ' + createdOrder.reference + ' enregistrée.');
+      void this.router.navigate(['/commandes', createdOrder.id], { queryParams: { depot: this.depotId() ?? null }, queryParamsHandling: 'merge' });
+    },
+    error: (err: ApiError) => {
+      this.submittingOrder.set(false);
+      const msg = err?.message || 'Erreur lors de l’enregistrement de la commande.';
+      this.submitGlobalError.set(msg);
+      this.toast.error(msg);
+      if (err?.errors && typeof err.errors === 'object') {
+        if (Array.isArray(err.errors['customer']) && err.errors['customer'].length > 0) {
+          this.customerFieldError.set(err.errors['customer'].join(' '));
+        }
+        const extra: string[] = [];
+        for (const key of ['stock', 'empties', 'lines', 'product', 'format', 'quantity', 'applied_unit_price']) {
+          const msgs = err.errors[key];
+          if (Array.isArray(msgs) && msgs.length > 0) extra.push(key + ' : ' + msgs.join(' '));
+        }
+        this.stockOrEmptiesErrors.set(extra);
+      }
+    },
+  });
+}
+
+  protected submitOrderWithMode(mode: 'none' | 'paid_full' | 'advance'): void {
     if (this.submittingOrder()) return;
 
     this.submitGlobalError.set(null);
@@ -1747,18 +2068,59 @@ export class OrderCreateComponent implements OnInit {
       ? `Retours : ${this.emptyReturnObservation().trim()}`
       : '';
 
+    this.initialPaymentError.set(null);
+    const rawInitPay = this.initialPaymentInput().trim();
+    let initPayValue: number | undefined;
+    if (rawInitPay !== '') {
+      if (!/^\d+(\.\d+)?$/.test(rawInitPay)) {
+        this.initialPaymentError.set('Le montant du paiement initial doit être un nombre positif.');
+        return;
+      }
+      const parsed = Number(rawInitPay);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        this.initialPaymentError.set('Le montant du paiement initial doit être un nombre positif.');
+        return;
+      }
+      if (parsed > 0) { initPayValue = parsed; }
+    }
+    const method = this.paymentMethodInput().trim();
+    const payNote = this.paymentNoteInput().trim();
+
+    let paidFull = false;
+    if (mode === 'paid_full') {
+      paidFull = true;
+      initPayValue = undefined;
+    } else if (mode === 'advance') {
+      const advRaw = this.advanceAmountInput().trim();
+      const advNum = Number(advRaw);
+      if (!Number.isFinite(advNum) || advNum <= 0) {
+        this.advanceAmountError.set('Le montant doit etre un nombre strictement positif.');
+        this.submittingOrder.set(false);
+        return;
+      }
+      initPayValue = advNum;
+    } else {
+      initPayValue = undefined;
+    }
+
     this.submittingOrder.set(true);
+    const payload = {
+      customer: customer.id,
+      notes: combinedNotes || undefined,
+      lines: payloadLines,
+      ...(paidFull ? { paid_full: true } : {}),
+      ...(initPayValue !== undefined ? { initial_payment: initPayValue } : {}),
+      ...(method ? { payment_method: method } : {}),
+      ...(payNote ? { payment_note: payNote } : {}),
+    };
+
     this.ordersApi
-      .create({
-        customer: customer.id,
-        notes: combinedNotes || undefined,
-        lines: payloadLines,
-      })
+      .create(payload, this.depotId())
       .subscribe({
         next: (createdOrder) => {
           this.submittingOrder.set(false);
           this.toast.success(`Commande ${createdOrder.reference} enregistrée (VALIDÉ / PAYÉ).`);
-          this.router.navigate(['/commandes', createdOrder.id]);
+          void this.router.navigate(['/commandes', createdOrder.id], { queryParams: { depot: this.depotId() ?? null }, queryParamsHandling: 'merge' });
         },
         error: (err: ApiError) => {
           this.submittingOrder.set(false);
@@ -2063,7 +2425,7 @@ export class OrderCreateComponent implements OnInit {
       return;
     }
 
-    const obs = fetchFn.call(this.catalogApi, { page: 1, page_size: 100 }) as {
+    const obs = (fetchFn as Function).call(this.catalogApi, { page: 1, page_size: 100 }, this.depotId()) as {
       subscribe: (handlers: {
         next: (res: unknown) => void;
         error: (err: unknown) => void;
@@ -2095,7 +2457,7 @@ export class OrderCreateComponent implements OnInit {
     const stockFn = this.stockApi.getStockLevels ?? this.stockApi.listStock;
     if (typeof stockFn !== 'function') return;
 
-    const obs = stockFn.call(this.stockApi, { page: 1, page_size: 200 }) as {
+    const obs = (stockFn as Function).call(this.stockApi, { page: 1, page_size: 200 }, this.depotId()) as {
       subscribe: (handlers: {
         next: (res: unknown) => void;
         error: () => void;
@@ -2342,12 +2704,15 @@ export class OrderCreateComponent implements OnInit {
     this.customersError.set(null);
 
     this.customersApi
-      .list({
-        search: search.trim(),
-        is_active: 'true',
-        page: 1,
-        page_size: 50,
-      })
+      .list(
+        {
+          search: search.trim(),
+          is_active: 'true',
+          page: 1,
+          page_size: 50,
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (res) => {
           const items = (res.results ?? []).filter((c) => c.is_active);
@@ -2466,7 +2831,7 @@ export class OrderCreateComponent implements OnInit {
     };
 
     this.creatingCustomer.set(true);
-    this.customersApi.create(payload).subscribe({
+    this.customersApi.create(payload, this.depotId()).subscribe({
       next: (created) => {
         this.creatingCustomer.set(false);
         this.quickModalOpen.set(false);

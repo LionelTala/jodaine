@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+﻿import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 
 import {
@@ -20,10 +20,10 @@ import { PageHeaderComponent } from '../../shared/page-header';
         subtitle="Consultation complète d'un mouvement du grand livre de caisse."
       >
         <div actions class="header-actions">
-          <a routerLink="/caisse/operations" class="btn-secondary">
+          <a routerLink="/caisse/operations" [queryParams]="{ depot: depotId() }" class="btn-secondary">
             Retour aux opérations
           </a>
-          <a routerLink="/caisse" class="btn-secondary">
+          <a routerLink="/caisse" [queryParams]="{ depot: depotId() }" class="btn-secondary">
             Tableau de bord
           </a>
         </div>
@@ -391,6 +391,7 @@ import { PageHeaderComponent } from '../../shared/page-header';
   `],
 })
 export class CashMovementDetailComponent implements OnInit {
+  readonly depotId = input<number | null>(null);
   private readonly cashApi = inject(CashApiService);
   private readonly route = inject(ActivatedRoute);
 
@@ -421,7 +422,7 @@ export class CashMovementDetailComponent implements OnInit {
   }
 
   protected attachmentUrl(id: number): string {
-    return this.cashApi.getAttachmentUrl(id);
+    return this.cashApi.getAttachmentUrl(id, this.depotId());
   }
 
   private loadMovement(id: number): void {
@@ -429,7 +430,7 @@ export class CashMovementDetailComponent implements OnInit {
     this.errorMsg.set(null);
     this.movement.set(null);
 
-    this.cashApi.getMovementById(id).subscribe({
+    this.cashApi.getMovementById(id, this.depotId()).subscribe({
       next: (mv) => {
         this.movement.set(mv);
         this.loading.set(false);
@@ -443,3 +444,7 @@ export class CashMovementDetailComponent implements OnInit {
     });
   }
 }
+
+
+
+

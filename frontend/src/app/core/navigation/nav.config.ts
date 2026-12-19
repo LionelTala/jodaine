@@ -346,10 +346,27 @@ export const NAV_CONFIG: NavConfiguration = {
       icon: ICON_ORDERS,
       items: [
         {
-          id: 'orders-list',
-          label: 'Commandes et ventes',
-          description: 'Enregistrer et consulter les commandes validées et payées.',
-          route: '/commandes',
+          id: 'orders-dashboard',
+          label: 'Tableau de bord',
+          description: "Vue d'ensemble des commandes, paiements et dettes.",
+          route: '/commandes/tableau-de-bord',
+          icon: ICON_ORDERS,
+          permission: 'orders.view',
+          exact: true,
+        },
+        {
+          id: 'orders-ventes',
+          label: 'Ventes',
+          description: 'Commandes integralement payees.',
+          route: '/commandes/ventes',
+          icon: ICON_ORDERS,
+          permission: 'orders.view',
+        },
+        {
+          id: 'orders-dettes',
+          label: 'Dettes',
+          description: 'Commandes partiellement ou non payees.',
+          route: '/commandes/dettes',
           icon: ICON_ORDERS,
           permission: 'orders.view',
         },
@@ -360,6 +377,14 @@ export const NAV_CONFIG: NavConfiguration = {
       label: 'Administration',
       icon: ICON_GROUP_ADMIN,
       items: [
+        {
+          id: 'depots',
+          label: 'Dépôts',
+          description: 'Gérer les dépôts de boissons.',
+          route: '/depots',
+          icon: ICON_STOCK_LEVELS,
+          roles: ['SUPER_ADMIN', 'ADMIN'],
+        },
         {
           id: 'users',
           label: 'Utilisateurs',

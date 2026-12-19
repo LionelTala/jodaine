@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  OnDestroy,
   OnInit,
   computed,
   inject,
@@ -9,14 +10,17 @@ import {
 import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { startWith } from 'rxjs';
+import { Subject, startWith, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
   ApiError,
   OrderItem,
+  OrderPaymentStatus,
   OrderPdfDocType,
   OrdersApiService,
+  Payment,
+  isDepotMissing,
 } from '../../core/orders/orders.api';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -46,6 +50,34 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
   return fracClean ? `${prefix}${grouped},${fracClean}` : `${prefix}${grouped}`;
 }
 
+function paymentStatusLabel(status: string): string {
+  switch (status) {
+    case 'PAID': return 'PAYÉ';
+    case 'PARTIAL': return 'PARTIELLEMENT PAYÉ';
+    case 'UNPAID': return 'IMPAYÉ';
+    case 'REFUNDED': return 'REMBOURSÉ';
+    default: return status;
+  }
+}
+
+function paymentStatusBadgeClass(status: string): string {
+  switch (status) {
+    case 'PAID': return 'badge--paid';
+    case 'PARTIAL': return 'badge--partial';
+    case 'UNPAID': return 'badge--unpaid';
+    case 'REFUNDED': return 'badge--refunded';
+    default: return 'badge--unpaid';
+  }
+}
+
+function parsePositiveNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed || !/^\d+(\.\d+)?$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
 @Component({
   selector: 'app-order-detail',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -56,20 +88,15 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
         [title]="order() ? 'Commande ' + order()!.reference : 'Fiche de commande'"
         [subtitle]="
           order()
-            ? 'Commande enregistrée, validée et payée intégralement.'
+            ? 'Commande, paiements et historique.'
             : 'Consultation détaillée d’une commande Jodaine Africa.'
         "
       >
         <div actions class="header-actions">
-          <a routerLink="/commandes" class="btn-secondary">Retour aux commandes</a>
-          @if (order(); as ord) {
-            <a
-              [routerLink]="['/commandes', ord.id, 'historique']"
-              class="btn-secondary"
-            >
-              Historique
-            </a>
-          }
+          <a [routerLink]="['/commandes']" [queryParams]="{ depot: depotId() ?? null }" class="btn-secondary">
+            Retour aux commandes
+          </a>
+
         </div>
       </app-page-header>
 
@@ -90,13 +117,12 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       } @else if (order(); as ord) {
         <div class="top-status-bar">
           <div class="badges-group">
-            @if (ord.status === 'CANCELLED') {
-              <span class="badge badge--cancelled">ANNULÉE</span>
-              <span class="badge badge--refunded">REMBOURSÉ</span>
-            } @else {
-              <span class="badge badge--validated">VALIDÉ</span>
-              <span class="badge badge--paid">PAYÉ</span>
-            }
+            <span class="badge" [class]="statusBadge(ord.status)">
+              {{ ord.status === 'CANCELLED' ? 'ANNULÉE' : 'VALIDÉE' }}
+            </span>
+            <span class="badge" [class]="paymentBadge(ord.payment_status)">
+              {{ paymentLabel(ord.payment_status) }}
+            </span>
           </div>
 
           <div class="pdf-actions" aria-label="Documents PDF de la commande">
@@ -110,13 +136,8 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               Facture PDF
             </a>
 
-            <!-- BOUTON ANNULER -->
             @if (ord.status === 'VALIDATED' && canCancel()) {
-              <button
-                type="button"
-                class="btn-danger"
-                (click)="openCancelModal()"
-              >
+              <button type="button" class="btn-danger" (click)="openCancelModal()">
                 Annuler la commande
               </button>
             }
@@ -138,7 +159,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               <div class="meta-row">
                 <dt>Client</dt>
                 <dd>
-                  <a [routerLink]="['/clients', ord.customer.id]" class="customer-link">
+                  <a [routerLink]="['/clients', ord.customer.id]" [queryParams]="{ depot: depotId() ?? null }" class="customer-link">
                     {{ ord.customer.name }}
                   </a>
                 </dd>
@@ -150,21 +171,17 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
               <div class="meta-row">
                 <dt>État commande</dt>
                 <dd>
-                  @if (ord.status === 'CANCELLED') {
-                    <span class="badge badge--cancelled">ANNULÉE</span>
-                  } @else {
-                    <span class="badge badge--validated">VALIDÉ</span>
-                  }
+                  <span class="badge" [class]="statusBadge(ord.status)">
+                    {{ ord.status === 'CANCELLED' ? 'ANNULÉE' : 'VALIDÉE' }}
+                  </span>
                 </dd>
               </div>
               <div class="meta-row">
                 <dt>État paiement</dt>
                 <dd>
-                  @if (ord.payment_status === 'REFUNDED') {
-                    <span class="badge badge--refunded">REMBOURSÉ</span>
-                  } @else {
-                    <span class="badge badge--paid">PAYÉ</span>
-                  }
+                  <span class="badge" [class]="paymentBadge(ord.payment_status)">
+                    {{ paymentLabel(ord.payment_status) }}
+                  </span>
                 </dd>
               </div>
               <div class="meta-row">
@@ -190,10 +207,28 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                 <dd>{{ formatAmount(ord.total_discount) }} FCFA</dd>
               </div>
               <div class="meta-row meta-row--total">
-                <dt>Montant total payé</dt>
+                <dt>Total de la commande</dt>
                 <dd>{{ formatAmount(ord.total_paid) }} FCFA</dd>
               </div>
+              <div class="meta-row">
+                <dt>Total déjà encaissé</dt>
+                <dd>{{ formatAmount(ord.total_paid_amount) }} FCFA</dd>
+              </div>
+              <div class="meta-row" [class.meta-row--balance-positive]="hasBalance(ord)" [class.meta-row--balance-clear]="!hasBalance(ord)">
+                <dt>Reste à payer</dt>
+                <dd>{{ formatAmount(ord.balance_due) }} FCFA</dd>
+              </div>
             </dl>
+
+            @if (hasBalance(ord) && canPay()) {
+              <button
+                type="button"
+                class="btn-primary-orange btn-block"
+                (click)="openPaymentModal()"
+              >
+                Enregistrer un paiement
+              </button>
+            }
 
             <div class="notes-block">
               <h3 class="sub-label">Notes</h3>
@@ -248,9 +283,9 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                       <td>
                         @if (line.empty_returns && line.empty_returns.length > 0) {
                           <ul class="returns-list">
-                            @for (ret of line.empty_returns; track ret.container_type.id) {
+                            @for (ret of line.empty_returns; track ret.brand.id) {
                               <li>
-                                {{ ret.bottles_returned }} × {{ ret.container_type.name }}
+                                {{ ret.bottles_returned }} × {{ ret.brand.name }}
                               </li>
                             }
                           </ul>
@@ -265,8 +300,57 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
             </div>
           }
         </section>
+
+        <section class="payments-card" aria-labelledby="order-payments-title">
+          <div class="payments-head">
+            <h2 id="order-payments-title" class="card-title">Paiements enregistrés</h2>
+            <span class="payments-count">
+              {{ payments().length }} {{ payments().length > 1 ? 'paiements' : 'paiement' }}
+            </span>
+          </div>
+
+          @if (loadingPayments()) {
+            <div class="inline-state" role="status" aria-live="polite">
+              <div class="spinner spinner--sm" aria-hidden="true"></div>
+              <span>Chargement des paiements…</span>
+            </div>
+          } @else if (paymentsError(); as pErr) {
+            <div class="inline-error" role="alert">
+              <span>{{ pErr }}</span>
+              <button type="button" class="btn-link" (click)="loadPayments()">Réessayer</button>
+            </div>
+          } @else if (payments().length === 0) {
+            <p class="muted-text">Aucun paiement enregistré pour cette commande.</p>
+          } @else {
+            <div class="table-wrap">
+              <table class="payments-table">
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th class="col-num">Montant</th>
+                    <th>Mode</th>
+                    <th>Note</th>
+                    <th>Enregistré par</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (p of payments(); track p.id) {
+                    <tr>
+                      <td class="cell-nowrap">{{ formatDate(p.created_at) }}</td>
+                      <td class="col-num cell-nowrap cell-bold">{{ formatAmount(p.amount) }} FCFA</td>
+                      <td>{{ p.method || '—' }}</td>
+                      <td>{{ p.note || '—' }}</td>
+                      <td>{{ p.created_by?.username || '—' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+        </section>
       }
 
+      <!-- MODAL ANNULATION -->
       <app-modal
         [open]="cancelModalOpen()"
         title="Annuler la commande"
@@ -297,17 +381,82 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
             >
               Annuler
             </button>
-            <!-- CORRECTION DU TEXTE BRUT ICI -->
             <button
               type="submit"
               class="btn-danger"
               [disabled]="submitting()"
             >
-              @if (submitting()) {
-                Annulation…
-              } @else {
-                Confirmer l'annulation
-              }
+              @if (submitting()) { Annulation… } @else { Confirmer l'annulation }
+            </button>
+          </div>
+        </form>
+      </app-modal>
+
+      <!-- MODAL PAIEMENT -->
+      <app-modal
+        [open]="paymentModalOpen()"
+        title="Enregistrer un paiement"
+        (closed)="closePaymentModal()"
+      >
+        <form [formGroup]="paymentForm" (ngSubmit)="submitPayment()" novalidate>
+          @if (order(); as ord) {
+            <p class="payment-info">
+              Reste à payer : <strong>{{ formatAmount(ord.balance_due) }} FCFA</strong>
+            </p>
+          }
+
+          <div class="form-field">
+            <label for="payment-amount" class="field-label">Montant (FCFA) *</label>
+            <input
+              id="payment-amount"
+              type="text"
+              inputmode="decimal"
+              class="field-input"
+              formControlName="amount"
+              placeholder="Ex. 50 000"
+            />
+            @if (paymentAmountError()) {
+              <p class="field-error" role="alert">{{ paymentAmountError() }}</p>
+            }
+          </div>
+
+          <div class="form-field">
+            <label for="payment-method" class="field-label">Mode de paiement</label>
+            <input
+              id="payment-method"
+              type="text"
+              class="field-input"
+              formControlName="method"
+              placeholder="Ex. Espèces, Mobile Money..."
+            />
+          </div>
+
+          <div class="form-field">
+            <label for="payment-note" class="field-label">Note</label>
+            <input
+              id="payment-note"
+              type="text"
+              class="field-input"
+              formControlName="note"
+              placeholder="Ex. Reçu n°123"
+            />
+          </div>
+
+          <div footer class="modal-actions">
+            <button
+              type="button"
+              class="btn-secondary"
+              [disabled]="submittingPayment()"
+              (click)="closePaymentModal()"
+            >
+              Annuler
+            </button>
+            <button
+              type="submit"
+              class="btn-primary-orange"
+              [disabled]="submittingPayment()"
+            >
+              @if (submittingPayment()) { Enregistrement… } @else { Enregistrer }
             </button>
           </div>
         </form>
@@ -315,18 +464,9 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
     </section>
   `,
   styles: [`
-    .order-detail-page {
-      display: flex;
-      flex-direction: column;
-      gap: 1.2rem;
-    }
+    .order-detail-page { display: flex; flex-direction: column; gap: 1.2rem; }
 
-    .header-actions {
-      display: flex;
-      align-items: center;
-      gap: 0.6rem;
-      flex-wrap: wrap;
-    }
+    .header-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 
     .btn-secondary {
       display: inline-flex;
@@ -343,6 +483,26 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       cursor: pointer;
     }
 
+    .btn-primary-orange {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.6rem 1.05rem;
+      border-radius: 8px;
+      border: 1px solid var(--jd-orange, #f97316);
+      background: var(--jd-orange, #f97316);
+      color: #ffffff;
+      font-weight: 600;
+      font-size: 0.9rem;
+      text-decoration: none;
+      cursor: pointer;
+    }
+
+    .btn-primary-orange:hover:not(:disabled) { filter: brightness(0.95); }
+    .btn-primary-orange:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .btn-block { width: 100%; }
+
     .top-status-bar {
       display: flex;
       align-items: center;
@@ -355,8 +515,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       padding: 0.9rem 1.15rem;
     }
 
-    .badges-group,
-    .pdf-actions {
+    .badges-group, .pdf-actions {
       display: flex;
       align-items: center;
       gap: 0.55rem;
@@ -378,23 +537,11 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       border: 1px solid #bfdbfe;
     }
 
-    .badge--paid {
-      background: #dcfce7;
-      color: #166534;
-      border: 1px solid #86efac;
-    }
-
-    .badge--cancelled {
-      background: #fef2f2;
-      color: #b91c1c;
-      border: 1px solid #fecaca;
-    }
-
-    .badge--refunded {
-      background: #fffbeb;
-      color: #92400e;
-      border: 1px solid #fde68a;
-    }
+    .badge--paid { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .badge--partial { background: #fff7ed; color: #9a3412; border: 1px solid #fed7aa; }
+    .badge--unpaid { background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1; }
+    .badge--cancelled { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+    .badge--refunded { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
 
     .btn-pdf {
       display: inline-flex;
@@ -409,9 +556,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       text-decoration: none;
     }
 
-    .btn-pdf:hover {
-      background: #f1f5f9;
-    }
+    .btn-pdf:hover { background: #f1f5f9; }
 
     .btn-pdf--accent {
       border-color: var(--jd-orange, #f97316);
@@ -419,9 +564,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       color: #ffffff;
     }
 
-    .btn-pdf--accent:hover {
-      filter: brightness(0.95);
-    }
+    .btn-pdf--accent:hover { filter: brightness(0.95); }
 
     .btn-danger {
       display: inline-flex;
@@ -437,26 +580,12 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       cursor: pointer;
     }
 
-    .btn-danger:hover:not(:disabled) {
-      background: #fee2e2;
-    }
+    .btn-danger:hover:not(:disabled) { background: #fee2e2; }
+    .btn-danger:disabled { opacity: 0.55; cursor: not-allowed; }
 
-    .btn-danger:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
-    }
+    .form-field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.85rem; }
 
-    .form-field {
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-    }
-
-    .field-label {
-      font-size: 0.85rem;
-      font-weight: 600;
-      color: var(--jd-navy, #0a2a66);
-    }
+    .field-label { font-size: 0.85rem; font-weight: 600; color: var(--jd-navy, #0a2a66); }
 
     .field-input {
       width: 100%;
@@ -475,11 +604,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       box-shadow: 0 0 0 3px rgba(10, 42, 102, 0.14);
     }
 
-    .field-error {
-      margin: 0;
-      font-size: 0.8rem;
-      color: #b91c1c;
-    }
+    .field-error { margin: 0; font-size: 0.8rem; color: #b91c1c; }
 
     .modal-actions {
       display: flex;
@@ -496,8 +621,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       gap: 1.1rem;
     }
 
-    .info-card,
-    .lines-card {
+    .info-card, .lines-card, .payments-card {
       background: #ffffff;
       border: 1px solid #e2e8f0;
       border-radius: 12px;
@@ -508,6 +632,19 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       gap: 0.85rem;
     }
 
+    .payments-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .payments-count {
+      font-size: 0.82rem;
+      color: #64748b;
+      font-weight: 600;
+    }
+
     .card-title {
       margin: 0;
       font-size: 1rem;
@@ -515,12 +652,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       color: var(--jd-navy, #0a2a66);
     }
 
-    .meta-list {
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 0.55rem;
-    }
+    .meta-list { margin: 0; display: flex; flex-direction: column; gap: 0.55rem; }
 
     .meta-row {
       display: grid;
@@ -531,32 +663,30 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       font-size: 0.88rem;
     }
 
-    .meta-row:last-child {
-      border-bottom: none;
-      padding-bottom: 0;
-    }
+    .meta-row:last-child { border-bottom: none; padding-bottom: 0; }
 
-    .meta-row dt {
-      color: #64748b;
-      font-weight: 600;
-    }
-
-    .meta-row dd {
-      margin: 0;
-      color: #0f172a;
-      font-weight: 500;
-    }
+    .meta-row dt { color: #64748b; font-weight: 600; }
+    .meta-row dd { margin: 0; color: #0f172a; font-weight: 500; }
 
     .meta-strong {
       font-weight: 700 !important;
       color: var(--jd-navy, #0a2a66) !important;
     }
 
-    .meta-row--total dt,
-    .meta-row--total dd {
+    .meta-row--total dt, .meta-row--total dd {
       font-weight: 700 !important;
       font-size: 0.96rem;
       color: var(--jd-navy, #0a2a66) !important;
+    }
+
+    .meta-row--balance-positive dt, .meta-row--balance-positive dd {
+      font-weight: 700;
+      color: #9a3412;
+    }
+
+    .meta-row--balance-clear dt, .meta-row--balance-clear dd {
+      font-weight: 600;
+      color: #166534;
     }
 
     .customer-link {
@@ -565,9 +695,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       text-decoration: none;
     }
 
-    .customer-link:hover {
-      text-decoration: underline;
-    }
+    .customer-link:hover { text-decoration: underline; }
 
     .notes-block {
       padding-top: 0.5rem;
@@ -588,18 +716,16 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       white-space: pre-line;
     }
 
-    .table-wrap {
-      overflow-x: auto;
-    }
+    .table-wrap { overflow-x: auto; }
 
-    .lines-table {
+    .lines-table, .payments-table {
       width: 100%;
       border-collapse: collapse;
       text-align: left;
       font-size: 0.86rem;
     }
 
-    .lines-table th {
+    .lines-table th, .payments-table th {
       padding: 0.7rem 0.75rem;
       background: #f8fafc;
       color: var(--jd-navy, #0a2a66);
@@ -610,30 +736,18 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       white-space: nowrap;
     }
 
-    .lines-table td {
+    .lines-table td, .payments-table td {
       padding: 0.72rem 0.75rem;
       border-bottom: 1px solid #f1f5f9;
       color: #1e293b;
       vertical-align: top;
     }
 
-    .col-num {
-      text-align: right;
-    }
+    .col-num { text-align: right; }
+    .cell-nowrap { white-space: nowrap; }
+    .cell-bold { font-weight: 700; color: var(--jd-navy, #0a2a66); }
 
-    .cell-nowrap {
-      white-space: nowrap;
-    }
-
-    .cell-bold {
-      font-weight: 700;
-      color: var(--jd-navy, #0a2a66);
-    }
-
-    .prod-name {
-      font-weight: 700;
-      color: #0f172a;
-    }
+    .prod-name { font-weight: 700; color: #0f172a; }
 
     .prod-meta {
       font-size: 0.78rem;
@@ -649,10 +763,42 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       font-weight: 600;
     }
 
-    .muted-text {
-      margin: 0;
-      font-size: 0.84rem;
-      color: #64748b;
+    .muted-text { margin: 0; font-size: 0.84rem; color: #64748b; }
+
+    .payment-info {
+      margin: 0 0 0.6rem;
+      font-size: 0.88rem;
+      color: #1e293b;
+    }
+
+    .inline-state, .inline-error {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      padding: 0.8rem 0.95rem;
+      border-radius: 8px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      font-size: 0.85rem;
+      color: #475569;
+    }
+
+    .inline-error {
+      border-color: #fecaca;
+      background: #fef2f2;
+      color: #991b1b;
+      justify-content: space-between;
+    }
+
+    .btn-link {
+      border: none;
+      background: transparent;
+      color: var(--jd-navy, #0a2a66);
+      font-weight: 600;
+      font-size: 0.85rem;
+      text-decoration: underline;
+      cursor: pointer;
+      padding: 0;
     }
 
     .state-card {
@@ -667,10 +813,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       gap: 0.65rem;
     }
 
-    .state-card--error {
-      border-color: #fecaca;
-      background: #fffafa;
-    }
+    .state-card--error { border-color: #fecaca; background: #fffafa; }
 
     .state-title {
       margin: 0;
@@ -686,12 +829,7 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       color: #64748b;
     }
 
-    .state-actions {
-      display: flex;
-      gap: 0.6rem;
-      flex-wrap: wrap;
-      justify-content: center;
-    }
+    .state-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
 
     .spinner {
       width: 24px;
@@ -702,41 +840,44 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
       animation: spin 0.75s linear infinite;
     }
 
-    @keyframes spin {
-      to {
-        transform: rotate(360deg);
-      }
-    }
+    .spinner--sm { width: 16px; height: 16px; border-width: 2px; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
 
     @media (max-width: 820px) {
-      .summary-grid {
-        grid-template-columns: 1fr;
-      }
-
-      .meta-row {
-        grid-template-columns: 1fr;
-        gap: 0.2rem;
-      }
+      .summary-grid { grid-template-columns: 1fr; }
+      .meta-row { grid-template-columns: 1fr; gap: 0.2rem; }
     }
   `],
 })
-export class OrderDetailComponent implements OnInit {
+export class OrderDetailComponent implements OnInit, OnDestroy {
   private readonly ordersApi = inject(OrdersApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly fb = inject(NonNullableFormBuilder);
 
+  private readonly destroy$ = new Subject<void>();
+
   protected readonly formatDate = formatDateTime;
   protected readonly formatAmount = formatDecimalAmount;
+  protected readonly paymentLabel = paymentStatusLabel;
+  protected readonly paymentBadge = paymentStatusBadgeClass;
+
+  protected readonly canCancel = computed(() => this.auth.hasPermission('orders.cancel'));
+  protected readonly canPay = computed(() => this.auth.hasPermission('orders.pay'));
+
+  protected readonly depotId = signal<number | null>(null);
 
   private readonly orderId = signal<number | null>(null);
   protected readonly order = signal<OrderItem | null>(null);
+  protected readonly payments = signal<Payment[]>([]);
   protected readonly loading = signal<boolean>(false);
+  protected readonly loadingPayments = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
+  protected readonly paymentsError = signal<string | null>(null);
 
-  protected readonly canCancel = computed(() => this.auth.hasPermission('orders.cancel'));
-
+  // --- Annulation ---
   protected readonly cancelModalOpen = signal<boolean>(false);
   protected readonly submitting = signal<boolean>(false);
   private readonly serverReasonError = signal<string | null>(null);
@@ -758,17 +899,42 @@ export class OrderDetailComponent implements OnInit {
     const srv = this.serverReasonError();
     if (srv) return srv;
     const ctrl = this.cancelForm.controls.reason;
-    if (ctrl.touched && ctrl.hasError('required')) {
-      return 'Le motif d\'annulation est obligatoire.';
-    }
-    if (ctrl.touched && ctrl.hasError('maxlength')) {
-      return 'Le motif ne peut pas dépasser 255 caractères.';
-    }
+    if (ctrl.touched && ctrl.hasError('required')) return 'Le motif d\'annulation est obligatoire.';
+    if (ctrl.touched && ctrl.hasError('maxlength')) return 'Le motif ne peut pas dépasser 255 caractères.';
+    return null;
+  });
+
+  // --- Paiement ---
+  protected readonly paymentModalOpen = signal<boolean>(false);
+  protected readonly submittingPayment = signal<boolean>(false);
+  private readonly serverPaymentError = signal<string | null>(null);
+  private readonly paymentAmountClientError = signal<string | null>(null);
+
+  protected readonly paymentForm = this.fb.group({
+    amount: ['', [Validators.required]],
+    method: [''],
+    note: [''],
+  });
+
+  protected readonly paymentAmountError = computed<string | null>(() => {
+    const client = this.paymentAmountClientError();
+    if (client) return client;
+    const srv = this.serverPaymentError();
+    if (srv) return srv;
+    const ctrl = this.paymentForm.controls.amount;
+    if (ctrl.touched && ctrl.hasError('required')) return 'Le montant est obligatoire.';
     return null;
   });
 
   ngOnInit(): void {
-    this.route.paramMap.subscribe((params) => {
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+    });
+
+    this.route.paramMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
       const rawId = params.get('id');
       const parsed = rawId ? Number.parseInt(rawId, 10) : Number.NaN;
       if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -779,21 +945,41 @@ export class OrderDetailComponent implements OnInit {
       }
       this.orderId.set(parsed);
       this.fetchOrder(parsed);
+      this.loadPayments();
     });
 
-    this.cancelForm.statusChanges.subscribe(() => this.formTouched.set(this.cancelForm.controls.reason.touched));
+    this.cancelForm.statusChanges
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => this.formTouched.set(this.cancelForm.controls.reason.touched));
+  }
+
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
   protected reload(): void {
     const id = this.orderId();
     if (id !== null) {
       this.fetchOrder(id);
+      this.loadPayments();
     }
+  }
+
+  protected statusBadge(status: string): string {
+    return status === 'CANCELLED' ? 'badge--cancelled' : 'badge--validated';
+  }
+
+  protected hasBalance(ord: OrderItem): boolean {
+    const n = Number(ord.balance_due);
+    return Number.isFinite(n) && n > 0;
   }
 
   protected pdfUrl(id: number, docType: OrderPdfDocType): string {
     return this.ordersApi.getPdfUrl(id, docType);
   }
+
+  // --- Annulation ---
 
   protected openCancelModal(): void {
     if (!this.canCancel()) return;
@@ -811,7 +997,6 @@ export class OrderDetailComponent implements OnInit {
 
   protected submitCancel(): void {
     if (this.submitting()) return;
-
     this.serverReasonError.set(null);
 
     if (this.cancelForm.invalid) {
@@ -832,6 +1017,7 @@ export class OrderDetailComponent implements OnInit {
         this.submitting.set(false);
         this.cancelModalOpen.set(false);
         this.toast.success('La commande a été annulée avec succès.');
+        this.loadPayments();
       },
       error: (err: ApiError) => {
         this.submitting.set(false);
@@ -846,11 +1032,91 @@ export class OrderDetailComponent implements OnInit {
     });
   }
 
+  // --- Paiement ---
+
+  protected openPaymentModal(): void {
+    if (!this.canPay()) return;
+    const ord = this.order();
+    if (!ord || !this.hasBalance(ord)) return;
+    this.paymentForm.reset({ amount: '', method: '', note: '' });
+    this.serverPaymentError.set(null);
+    this.paymentAmountClientError.set(null);
+    this.submittingPayment.set(false);
+    this.paymentModalOpen.set(true);
+  }
+
+  protected closePaymentModal(): void {
+    if (this.submittingPayment()) return;
+    this.paymentModalOpen.set(false);
+  }
+
+  protected submitPayment(): void {
+    if (this.submittingPayment()) return;
+    this.serverPaymentError.set(null);
+    this.paymentAmountClientError.set(null);
+
+    const ord = this.order();
+    if (!ord) return;
+
+    const rawAmount = this.paymentForm.controls.amount.value.trim();
+    const amount = parsePositiveNumber(rawAmount);
+    if (amount === null) {
+      this.paymentAmountClientError.set('Le montant doit être un nombre strictement positif.');
+      return;
+    }
+    const balance = Number(ord.balance_due);
+    if (Number.isFinite(balance) && amount > balance) {
+      this.paymentAmountClientError.set(
+        `Le montant ne peut pas dépasser le reste à payer (${formatDecimalAmount(balance)} FCFA).`,
+      );
+      return;
+    }
+
+    const id = this.orderId();
+    if (id === null) return;
+
+    this.submittingPayment.set(true);
+    const method = this.paymentForm.controls.method.value.trim();
+    const note = this.paymentForm.controls.note.value.trim();
+
+    this.ordersApi
+      .createPayment(id, {
+        amount,
+        ...(method ? { method } : {}),
+        ...(note ? { note } : {}),
+      })
+      .subscribe({
+        next: (updatedOrder) => {
+          this.order.set(updatedOrder);
+          this.submittingPayment.set(false);
+          this.paymentModalOpen.set(false);
+          this.toast.success('Paiement enregistré.');
+          this.loadPayments();
+        },
+        error: (err: ApiError) => {
+          this.submittingPayment.set(false);
+          if (isDepotMissing(err)) {
+            this.serverPaymentError.set('Veuillez sélectionner un dépôt pour cette opération.');
+            return;
+          }
+          if (err.errors?.['amount']) {
+            this.serverPaymentError.set(err.errors['amount'][0]);
+          } else if (err.errors?.['detail']) {
+            this.serverPaymentError.set(err.errors['detail'][0]);
+          } else {
+            this.serverPaymentError.set(err.message || 'Impossible d\'enregistrer le paiement.');
+          }
+        },
+      });
+  }
+
+  // --- Chargements ---
+
   private fetchOrder(id: number): void {
     this.loading.set(true);
     this.errorMsg.set(null);
 
-    this.ordersApi.getById(id).subscribe({
+    this.ordersApi.getById(id, null).subscribe({
       next: (data) => {
         this.order.set(data);
         this.loading.set(false);
@@ -858,6 +1124,26 @@ export class OrderDetailComponent implements OnInit {
       error: (err: ApiError) => {
         this.errorMsg.set(err?.message || 'Erreur lors du chargement de la commande.');
         this.loading.set(false);
+      },
+    });
+  }
+
+  protected loadPayments(): void {
+    const id = this.orderId();
+    if (id === null) return;
+
+    this.loadingPayments.set(true);
+    this.paymentsError.set(null);
+
+    this.ordersApi.listPayments(id, null).subscribe({
+      next: (list) => {
+        this.payments.set(list ?? []);
+        this.loadingPayments.set(false);
+      },
+      error: (err: ApiError) => {
+        this.payments.set([]);
+        this.paymentsError.set(err?.message || 'Impossible de charger les paiements.');
+        this.loadingPayments.set(false);
       },
     });
   }

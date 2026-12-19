@@ -1,16 +1,17 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router } from '@angular/router';
-import { Subscription } from 'rxjs';
+import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
-  EmptyDashboardContainer,
+  EmptyDashboardBrand,
   EmptiesApiService,
   EmptyMovementItem,
   EmptyUserRef,
+  isDepotMissing,
 } from '../../core/stock/empties.api';
-import { ToastService } from '../../core/toast/toast';
-import { ModalComponent } from '../../shared/modal';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import {
   EmptiesShellHeaderComponent,
   formatEmptiesDateFr,
@@ -26,257 +27,229 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
 
 @Component({
   selector: 'app-empties-movements',
-  imports: [EmptiesShellHeaderComponent, ModalComponent],
+  imports: [EmptiesShellHeaderComponent],
   template: `
     <section class="empties-page">
       <app-empties-shell-header />
 
-      <div class="filters-card">
-        <div class="filters-grid">
-          <div class="field">
-            <label class="label" for="mov-container">Marque</label>
+      <div class="depot-bar">
+        @if (showDepotSelector()) {
+          <div class="filter-field">
+            <label for="mov-depot" class="field-label">Dépôt</label>
             <select
-              id="mov-container"
-              class="input"
-              [value]="containerFilter()"
-              (change)="onContainerChange($event)"
+              id="mov-depot"
+              class="field-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
             >
-              <option value="">Toutes</option>
-              @for (c of containers(); track c.container_id) {
-                <option [value]="c.container_id">{{ c.brand_name }}</option>
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
               }
             </select>
           </div>
-
-          <div class="field">
-            <label class="label" for="mov-kind">Nature</label>
-            <select
-              id="mov-kind"
-              class="input"
-              [value]="kindFilter()"
-              (change)="onKindChange($event)"
-            >
-              <option value="">Toutes</option>
-              <option value="OPENING">Solde d'ouverture</option>
-              <option value="RETURN_FROM_CLIENT">Retour client</option>
-              <option value="RETURNED_TO_SUPPLIER">Rendu au fournisseur</option>
-              <option value="BREAKAGE">Casse</option>
-              <option value="ADJUSTMENT_IN">Ajustement (+)</option>
-              <option value="ADJUSTMENT_OUT">Ajustement (−)</option>
-              <option value="CORRECTION">Correction</option>
-            </select>
+        } @else if (auth.user()?.depot; as empDepot) {
+          <div class="filter-field">
+            <label class="field-label">Dépôt</label>
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
           </div>
-
-          <div class="field">
-            <label class="label" for="mov-date-from">Du</label>
-            <input
-              id="mov-date-from"
-              type="date"
-              class="input"
-              [value]="dateFrom()"
-              (change)="onDateFromChange($event)"
-            />
-          </div>
-
-          <div class="field">
-            <label class="label" for="mov-date-to">Au</label>
-            <input
-              id="mov-date-to"
-              type="date"
-              class="input"
-              [value]="dateTo()"
-              (change)="onDateToChange($event)"
-            />
-          </div>
-        </div>
+        }
       </div>
 
-      @if (errorMsg()) {
-        <div class="alert-error" role="alert">{{ errorMsg() }}</div>
-      }
-
-      @if (loading()) {
-        <div class="list-card">
-          <p class="muted-text">Chargement des mouvements...</p>
-        </div>
-      } @else if (movements().length === 0) {
-        <div class="list-card">
-          <p class="empty-text">Aucun mouvement d’emballage vide trouvé.</p>
+      @if (needsDepot()) {
+        <div class="list-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
         </div>
       } @else {
-        <div class="list-card desktop-only">
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Date et heure</th>
-                  <th>Marque</th>
-                  <th>Nature</th>
-                  <th>Quantité</th>
-                  <th>Solde après</th>
-                  <th>Origine</th>
-                  <th>Motif</th>
-                  <th>Auteur</th>
-                  @if (canManage()) {
-                    <th>Action</th>
-                  }
-                </tr>
-              </thead>
-              <tbody>
-                @for (mov of movements(); track mov.id) {
-                  <tr>
-                    <td>{{ formatDate(mov.created_at) }}</td>
-                    <td class="container-name">{{ mov.container.name }}</td>
-                    <td>
-                      <span class="kind-badge" [class]="badgeClass(mov.kind)">
-                        {{ mov.kind_label || kindLabel(mov.kind) }}
-                      </span>
-                      @if (mov.reversed_by) {
-                        <span class="reversed-tag">Corrigé</span>
-                      }
-                      @if (mov.kind === 'CORRECTION' && mov.reverses) {
-                        <div class="sub-meta">Correction du mouvement n° {{ mov.reverses }}</div>
-                      }
-                    </td>
-                    <td
-                      class="delta-cell"
-                      [class.pos]="mov.bottles_delta > 0"
-                      [class.neg]="mov.bottles_delta < 0"
-                    >
-                      {{ signedBottles(mov.bottles_delta) }}
-                    </td>
-                    <td>{{ mov.balance_after }} bouteilles vides</td>
-                    <td>{{ originLabel(mov) }}</td>
-                    <td>{{ mov.reason || '—' }}</td>
-                    <td>{{ formatUser(mov.created_by) }}</td>
-                    @if (canManage()) {
-                      <td>
-                        @if (canReverse(mov)) {
-                          <button type="button" class="btn-sm" (click)="openReverseModal(mov)">
-                            Corriger
-                          </button>
-                        } @else {
-                          <span>—</span>
-                        }
-                      </td>
-                    }
-                  </tr>
-                }
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div class="cards-list mobile-only">
-          @for (mov of movements(); track mov.id) {
-            <article class="mobile-card">
-              <div class="mobile-card-top">
-                <div>
-                  <div class="container-name">{{ mov.container.name }}</div>
-                  <div class="sub-meta">{{ formatDate(mov.created_at) }}</div>
-                </div>
-                <span class="kind-badge" [class]="badgeClass(mov.kind)">
-                  {{ mov.kind_label || kindLabel(mov.kind) }}
-                </span>
-              </div>
-              @if (mov.reversed_by) {
-                <div class="mobile-card-row">
-                  <span>Statut :</span>
-                  <span class="reversed-tag">Corrigé</span>
-                </div>
-              }
-              @if (mov.kind === 'CORRECTION' && mov.reverses) {
-                <div class="mobile-card-row">
-                  <span>Référence :</span>
-                  <span>Correction du mouvement n° {{ mov.reverses }}</span>
-                </div>
-              }
-              <div class="mobile-card-row">
-                <span>Quantité :</span>
-                <span class="delta-cell">{{ signedBottles(mov.bottles_delta) }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Solde après :</span>
-                <span>{{ mov.balance_after }} bouteilles vides</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Origine :</span>
-                <span>{{ originLabel(mov) }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Motif :</span>
-                <span>{{ mov.reason || '—' }}</span>
-              </div>
-              <div class="mobile-card-row">
-                <span>Auteur :</span>
-                <span>{{ formatUser(mov.created_by) }}</span>
-              </div>
-              @if (canManage() && canReverse(mov)) {
-                <div class="mobile-card-actions">
-                  <button type="button" class="btn-sm" (click)="openReverseModal(mov)">
-                    Corriger
-                  </button>
-                </div>
-              }
-            </article>
-          }
-        </div>
-
-        <div class="pagination-bar">
-          <span class="pagination-info">
-            Page {{ page() }} sur {{ totalPages() }} ({{ totalCount() }} éléments)
-          </span>
-          <div class="pagination-btns">
-            <button
-              type="button"
-              class="btn-secondary"
-              [disabled]="page() <= 1"
-              (click)="goToPage(page() - 1)"
-            >
-              Précédent
-            </button>
-            <button
-              type="button"
-              class="btn-secondary"
-              [disabled]="page() >= totalPages()"
-              (click)="goToPage(page() + 1)"
-            >
-              Suivant
-            </button>
-          </div>
-        </div>
-      }
-
-      @if (reversingMovement(); as revMov) {
-        <app-modal
-          [title]="'Corriger le mouvement n° ' + revMov.id"
-          [open]="true"
-          (close)="closeReverseModal()"
-        >
-          <form class="modal-form" (submit)="submitReverse($event)" novalidate>
+        <div class="filters-card">
+          <div class="filters-grid">
             <div class="field">
-              <label class="label" for="reverse-reason-input">Motif obligatoire*</label>
-              <textarea
-                id="reverse-reason-input"
-                rows="3"
-                class="textarea"
-                [value]="reverseReason()"
-                (input)="reverseReason.set($any($event.target).value)"
-              ></textarea>
-              @if (reverseError()) {
-                <p class="field-error" role="alert">{{ reverseError() }}</p>
-              }
+              <label class="label" for="mov-brand">Marque</label>
+              <select
+                id="mov-brand"
+                class="input"
+                [value]="brandFilter()"
+                (change)="onBrandChange($event)"
+              >
+                <option value="">Toutes</option>
+                @for (b of brands(); track b.brand.id) {
+                  <option [value]="b.brand.id">{{ b.brand.name }}</option>
+                }
+              </select>
             </div>
-            <div class="modal-actions">
-              <button type="button" class="btn-secondary" (click)="closeReverseModal()">
-                Annuler
+
+            <div class="field">
+              <label class="label" for="mov-kind">Nature</label>
+              <select
+                id="mov-kind"
+                class="input"
+                [value]="kindFilter()"
+                (change)="onKindChange($event)"
+              >
+                <option value="">Toutes</option>
+                <option value="OPENING">Solde d'ouverture</option>
+                <option value="RETURN_FROM_CLIENT">Retour client</option>
+                <option value="RETURNED_TO_SUPPLIER">Rendu au fournisseur</option>
+                <option value="BREAKAGE">Casse</option>
+                <option value="ADJUSTMENT_IN">Ajustement (+)</option>
+                <option value="ADJUSTMENT_OUT">Ajustement (−)</option>
+                <option value="CORRECTION">Correction</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label class="label" for="mov-date-from">Du</label>
+              <input
+                id="mov-date-from"
+                type="date"
+                class="input"
+                [value]="dateFrom()"
+                (change)="onDateFromChange($event)"
+              />
+            </div>
+
+            <div class="field">
+              <label class="label" for="mov-date-to">Au</label>
+              <input
+                id="mov-date-to"
+                type="date"
+                class="input"
+                [value]="dateTo()"
+                (change)="onDateToChange($event)"
+              />
+            </div>
+          </div>
+        </div>
+
+        @if (errorMsg()) {
+          <div class="alert-error" role="alert">{{ errorMsg() }}</div>
+        } @else if (loading()) {
+          <div class="list-card">
+            <p class="muted-text">Chargement des mouvements...</p>
+          </div>
+        } @else if (movements().length === 0) {
+          <div class="list-card">
+            <p class="empty-text">Aucun mouvement d’emballage vide trouvé.</p>
+          </div>
+        } @else {
+          <div class="list-card desktop-only">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Date et heure</th>
+                    <th>Marque</th>
+                    <th>Nature</th>
+                    <th>Quantité</th>
+                    <th>Solde après</th>
+                    <th>Motif</th>
+                    <th>Auteur</th>
+                    <th>Origine / État</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  @for (mov of movements(); track mov.id) {
+                    <tr>
+                      <td>{{ formatDate(mov.created_at) }}</td>
+                      <td class="brand-name">{{ mov.brand.name }}</td>
+                      <td>
+                        <span class="kind-badge" [class]="badgeClass(mov)">
+                          {{ mov.kind_label || movementKindLabelDefault(mov.kind) }}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          class="delta-text"
+                          [class.delta-pos]="mov.bottles_delta > 0"
+                          [class.delta-neg]="mov.bottles_delta < 0"
+                        >
+                          {{ formatSignedBottles(mov.bottles_delta) }}
+                        </span>
+                      </td>
+                      <td>{{ mov.balance_after }} bouteille(s)</td>
+                      <td>{{ mov.reason || '—' }}</td>
+                      <td>{{ userLabel(mov.created_by) }}</td>
+                      <td>
+                        <div class="status-stack">
+                          @if (sourceLabel(mov); as src) {
+                            <span class="source-text">{{ src }}</span>
+                          }
+                          @if (mov.reversed_by !== null && mov.reversed_by !== undefined) {
+                            <span class="tag-reversed">Corrigé</span>
+                          }
+                          @if (mov.reverses !== null && mov.reverses !== undefined) {
+                            <span class="tag-correction">
+                              Correction du mouvement n° {{ mov.reverses }}
+                            </span>
+                          }
+                        </div>
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="cards-list mobile-only">
+            @for (mov of movements(); track mov.id) {
+              <article class="mobile-card">
+                <div class="mobile-card-top">
+                  <div>
+                    <div class="brand-name">{{ mov.brand.name }}</div>
+                    <div class="meta-line">{{ formatDate(mov.created_at) }}</div>
+                  </div>
+                  <span class="kind-badge" [class]="badgeClass(mov)">
+                    {{ mov.kind_label || movementKindLabelDefault(mov.kind) }}
+                  </span>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Quantité :</span>
+                  <strong>{{ formatSignedBottles(mov.bottles_delta) }}</strong>
+                </div>
+                <div class="mobile-card-row">
+                  <span>Solde après :</span>
+                  <span>{{ mov.balance_after }} bouteille(s)</span>
+                </div>
+                @if (mov.reason) {
+                  <div class="mobile-card-row">
+                    <span>Motif :</span>
+                    <span>{{ mov.reason }}</span>
+                  </div>
+                }
+                <div class="mobile-card-row">
+                  <span>Auteur :</span>
+                  <span>{{ userLabel(mov.created_by) }}</span>
+                </div>
+              </article>
+            }
+          </div>
+
+          <div class="pagination-bar">
+            <span class="pagination-info">
+              Page {{ page() }} sur {{ totalPages() }} ({{ totalCount() }} éléments)
+            </span>
+            <div class="pagination-btns">
+              <button
+                type="button"
+                class="btn-secondary"
+                [disabled]="page() <= 1"
+                (click)="goToPage(page() - 1)"
+              >
+                Précédent
               </button>
-              <button type="submit" class="btn-primary" [disabled]="submittingReverse()">
-                {{ submittingReverse() ? 'Enregistrement...' : 'Confirmer la correction' }}
+              <button
+                type="button"
+                class="btn-secondary"
+                [disabled]="page() >= totalPages()"
+                (click)="goToPage(page() + 1)"
+              >
+                Suivant
               </button>
             </div>
-          </form>
-        </app-modal>
+          </div>
+        }
       }
     </section>
   `,
@@ -287,12 +260,61 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       gap: 1.15rem;
     }
 
-    .filters-card,
-    .list-card {
+    .depot-bar {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .filter-field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 14rem;
+    }
+
+    .field-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .field-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
+    .state-title {
+      margin: 0 0 0.35rem;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy, #0a2a66);
+    }
+
+    .filters-card, .list-card {
       background: var(--jd-card, #ffffff);
       border: 1px solid var(--jd-border, #e3e8f0);
       border-radius: 14px;
-      padding: 1.05rem 1.25rem;
+      padding: 1.15rem 1.35rem;
     }
 
     .filters-grid {
@@ -301,13 +323,13 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       gap: 0.85rem;
     }
 
-    @media (max-width: 900px) {
+    @media (max-width: 1100px) {
       .filters-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
       }
     }
 
-    @media (max-width: 560px) {
+    @media (max-width: 640px) {
       .filters-grid {
         grid-template-columns: 1fr;
       }
@@ -325,8 +347,7 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       color: var(--jd-text, #1f2a44);
     }
 
-    .input,
-    .textarea {
+    .input {
       width: 100%;
       box-sizing: border-box;
       padding: 0.55rem 0.7rem;
@@ -335,7 +356,6 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       background: #ffffff;
       color: var(--jd-text, #1f2a44);
       font-size: 0.88rem;
-      font-family: inherit;
     }
 
     .table-wrap {
@@ -347,13 +367,11 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       border-collapse: collapse;
     }
 
-    .data-table th,
-    .data-table td {
-      padding: 0.75rem 0.65rem;
+    .data-table th, .data-table td {
+      padding: 0.7rem 0.6rem;
       text-align: left;
       border-bottom: 1px solid var(--jd-border, #e3e8f0);
-      font-size: 0.84rem;
-      vertical-align: middle;
+      font-size: 0.85rem;
     }
 
     .data-table th {
@@ -363,109 +381,63 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       color: var(--jd-muted, #5b6b82);
     }
 
-    .container-name {
+    .brand-name {
       font-weight: 700;
-      color: var(--jd-navy, #0a2a66);
+      color: var(--jd-text, #1f2a44);
     }
 
-    .sub-meta {
-      font-size: 0.76rem;
+    .meta-line {
+      font-size: 0.78rem;
       color: var(--jd-muted, #5b6b82);
-      margin-top: 0.2rem;
     }
 
     .kind-badge {
       display: inline-block;
-      padding: 0.18rem 0.55rem;
+      padding: 0.2rem 0.55rem;
       border-radius: 999px;
-      font-size: 0.75rem;
+      font-size: 0.76rem;
       font-weight: 700;
       white-space: nowrap;
     }
 
-    .badge-green {
-      background: #e6f6ec;
-      color: #166534;
+    .tone-green { background: #e6f6ec; color: #166534; }
+    .tone-red { background: #fee2e2; color: #991b1b; }
+    .tone-blue { background: #dbeafe; color: #1d4ed8; }
+    .tone-gray { background: #f1f5f9; color: #475569; }
+
+    .delta-text { font-weight: 700; }
+    .delta-pos { color: #166534; }
+    .delta-neg { color: #991b1b; }
+
+    .status-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
     }
 
-    .badge-blue {
-      background: #dbeafe;
-      color: #1d4ed8;
+    .source-text {
+      font-size: 0.8rem;
+      color: var(--jd-navy, #0a2a66);
     }
 
-    .badge-slate-blue {
-      background: #e2e8f0;
-      color: #334155;
-    }
-
-    .badge-red {
-      background: #fee2e2;
+    .tag-reversed {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 700;
       color: #991b1b;
     }
 
-    .badge-gray {
-      background: #f1f5f9;
+    .tag-correction {
+      display: inline-block;
+      font-size: 0.76rem;
+      font-weight: 600;
       color: #475569;
     }
 
-    .reversed-tag {
-      display: inline-block;
-      margin-left: 0.35rem;
-      padding: 0.15rem 0.45rem;
-      border-radius: 6px;
-      background: #fef3c7;
-      color: #92400e;
-      font-size: 0.72rem;
-      font-weight: 700;
-    }
-
-    .delta-cell {
-      font-weight: 700;
-      white-space: nowrap;
-    }
-
-    .delta-cell.pos {
-      color: #166534;
-    }
-
-    .delta-cell.neg {
-      color: #991b1b;
-    }
-
-    .btn-sm {
-      padding: 0.35rem 0.65rem;
-      border-radius: 7px;
-      border: 1px solid var(--jd-border, #cbd5e1);
-      background: #ffffff;
-      color: var(--jd-navy, #0a2a66);
-      font-size: 0.8rem;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .btn-primary {
-      padding: 0.5rem 1.05rem;
-      border: none;
-      border-radius: 8px;
-      background: var(--jd-orange, #f7941d);
-      color: #ffffff;
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    .btn-secondary {
-      padding: 0.5rem 0.95rem;
-      border: 1px solid var(--jd-border, #cbd5e1);
-      border-radius: 8px;
-      background: #ffffff;
-      color: var(--jd-text, #1f2a44);
-      font-weight: 600;
-      cursor: pointer;
-    }
-
-    button:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
+    .muted-text, .empty-text {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--jd-muted, #5b6b82);
     }
 
     .alert-error {
@@ -475,20 +447,6 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       background: #fef2f2;
       color: #991b1b;
       font-size: 0.875rem;
-    }
-
-    .field-error {
-      margin: 0;
-      font-size: 0.8rem;
-      font-weight: 500;
-      color: #b91c1c;
-    }
-
-    .muted-text,
-    .empty-text {
-      margin: 0;
-      font-size: 0.88rem;
-      color: var(--jd-muted, #5b6b82);
     }
 
     .pagination-bar {
@@ -509,16 +467,19 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       gap: 0.5rem;
     }
 
-    .modal-form {
-      display: flex;
-      flex-direction: column;
-      gap: 0.85rem;
+    .btn-secondary {
+      padding: 0.5rem 0.95rem;
+      border: 1px solid var(--jd-border, #cbd5e1);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      font-weight: 600;
+      cursor: pointer;
     }
 
-    .modal-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.6rem;
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
 
     .cards-list {
@@ -537,8 +498,7 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       gap: 0.45rem;
     }
 
-    .mobile-card-top,
-    .mobile-card-row {
+    .mobile-card-top, .mobile-card-row {
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -546,52 +506,48 @@ function formatMovementUser(u: EmptyUserRef | null | undefined): string {
       font-size: 0.84rem;
     }
 
-    .mobile-card-actions {
-      display: flex;
-      justify-content: flex-end;
-    }
-
-    .mobile-only {
-      display: none;
-    }
+    .mobile-only { display: none; }
 
     @media (max-width: 767px) {
-      .desktop-only {
-        display: none;
-      }
-
-      .mobile-only {
-        display: flex;
-      }
+      .desktop-only { display: none; }
+      .mobile-only { display: flex; }
     }
   `],
 })
 export class EmptiesMovementsComponent implements OnInit, OnDestroy {
+  protected readonly auth = inject(AuthService);
+  private readonly api = inject(EmptiesApiService);
+  private readonly depotService = inject(DepotService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly auth = inject(AuthService);
-  private readonly api = inject(EmptiesApiService);
-  private readonly toast = inject(ToastService);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly formatDate = formatEmptiesDateFr;
-  protected readonly signedBottles = formatSignedBottles;
-  protected readonly badgeClass = movementBadgeClass;
-  protected readonly kindLabel = movementKindLabelDefault;
-  protected readonly formatUser = formatMovementUser;
+  protected readonly formatSignedBottles = formatSignedBottles;
+  protected readonly movementKindLabelDefault = movementKindLabelDefault;
+  protected readonly userLabel = formatMovementUser;
 
-  protected readonly canManage = computed(() =>
-    this.auth.hasPermission('stock.empties_manage'),
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
   );
 
-  protected readonly containers = signal<EmptyDashboardContainer[]>([]);
-  protected readonly containerFilter = signal<string>('');
+  protected readonly brands = signal<EmptyDashboardBrand[]>([]);
+  protected readonly brandFilter = signal<string>('');
   protected readonly kindFilter = signal<string>('');
   protected readonly dateFrom = signal<string>('');
   protected readonly dateTo = signal<string>('');
   protected readonly page = signal<number>(1);
   protected readonly pageSize = signal<number>(10);
-  protected readonly totalCount = signal<number>(0);
   protected readonly movements = signal<EmptyMovementItem[]>([]);
+  protected readonly totalCount = signal<number>(0);
   protected readonly loading = signal<boolean>(true);
   protected readonly errorMsg = signal<string | null>(null);
 
@@ -599,46 +555,134 @@ export class EmptiesMovementsComponent implements OnInit, OnDestroy {
     Math.max(1, Math.ceil(this.totalCount() / this.pageSize())),
   );
 
-  protected readonly reversingMovement = signal<EmptyMovementItem | null>(null);
-  protected readonly reverseReason = signal<string>('');
-  protected readonly reverseError = signal<string | null>(null);
-  protected readonly submittingReverse = signal<boolean>(false);
-
-  private querySub?: Subscription;
-
   ngOnInit(): void {
-    this.api.getDashboard().subscribe({
-      next: (res) => this.containers.set(res?.containers ?? []),
-    });
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
 
-    this.querySub = this.route.queryParamMap.subscribe((params) => {
-      this.containerFilter.set(params.get('container') ?? '');
-      this.kindFilter.set(params.get('kind') ?? '');
-      this.dateFrom.set(params.get('date_from') ?? '');
-      this.dateTo.set(params.get('date_to') ?? '');
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
+      const qBrand = params.get('brand') ?? '';
+      const qKind = params.get('kind') ?? '';
+      const qFrom = params.get('date_from') ?? '';
+      const qTo = params.get('date_to') ?? '';
       const parsedPage = Number(params.get('page') ?? '1');
-      this.page.set(Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1);
-      this.loadMovements();
+      const pageNum = Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
+
+      this.brandFilter.set(qBrand);
+      this.kindFilter.set(qKind);
+      this.dateFrom.set(qFrom);
+      this.dateTo.set(qTo);
+      this.page.set(pageNum);
+
+      if (this.needsDepot()) {
+        this.movements.set([]);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+
+      this.loadBrands();
+      this.fetchMovements();
     });
   }
 
   ngOnDestroy(): void {
-    this.querySub?.unsubscribe();
+    this.destroy$.next();
+    this.destroy$.complete();
   }
 
-  protected loadMovements(): void {
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
+  }
+
+  protected onBrandChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value;
+    this.brandFilter.set(val);
+    this.page.set(1);
+    this.syncUrl({ brand: val, page: 1 });
+  }
+
+  protected onKindChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value;
+    this.kindFilter.set(val);
+    this.page.set(1);
+    this.syncUrl({ kind: val, page: 1 });
+  }
+
+  protected onDateFromChange(event: Event): void {
+    const val = (event.target as HTMLInputElement).value;
+    this.dateFrom.set(val);
+    this.page.set(1);
+    this.syncUrl({ date_from: val, page: 1 });
+  }
+
+  protected onDateToChange(event: Event): void {
+    const val = (event.target as HTMLInputElement).value;
+    this.dateTo.set(val);
+    this.page.set(1);
+    this.syncUrl({ date_to: val, page: 1 });
+  }
+
+  protected goToPage(targetPage: number): void {
+    if (targetPage < 1 || targetPage > this.totalPages()) return;
+    this.page.set(targetPage);
+    this.syncUrl({ page: targetPage });
+  }
+
+  protected badgeClass(mov: EmptyMovementItem): string {
+    return movementBadgeClass(mov.kind);
+  }
+
+  protected sourceLabel(mov: EmptyMovementItem): string | null {
+    if (!mov.source_type) return null;
+    if (mov.source_id !== null && mov.source_id !== undefined) {
+      return `${mov.source_type} ${mov.source_id}`;
+    }
+    return String(mov.source_type);
+  }
+
+  private loadBrands(): void {
+    if (this.needsDepot()) return;
+    this.api.getDashboard(this.depotId()).subscribe({
+      next: (res) => this.brands.set(res.brands ?? []),
+      error: () => this.brands.set([]),
+    });
+  }
+
+  private fetchMovements(): void {
+    if (this.needsDepot()) return;
     this.loading.set(true);
     this.errorMsg.set(null);
 
     this.api
-      .listMovements({
-        container: this.containerFilter() || undefined,
-        kind: this.kindFilter() || undefined,
-        date_from: this.dateFrom() || undefined,
-        date_to: this.dateTo() || undefined,
-        page: this.page(),
-        page_size: this.pageSize(),
-      })
+      .listMovements(
+        {
+          brand: this.brandFilter() || undefined,
+          kind: this.kindFilter() || undefined,
+          date_from: this.dateFrom() || undefined,
+          date_to: this.dateTo() || undefined,
+          page: this.page(),
+          page_size: this.pageSize(),
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (res) => {
           this.movements.set(res?.results ?? []);
@@ -649,113 +693,38 @@ export class EmptiesMovementsComponent implements OnInit, OnDestroy {
         error: (err: { message?: string; error?: { message?: string } }) => {
           this.loading.set(false);
           this.errorMsg.set(
-            err?.message ?? err?.error?.message ?? 'Impossible de charger les mouvements.',
+            isDepotMissing(err as never)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err?.message ?? err?.error?.message ?? 'Impossible de charger les mouvements.',
           );
         },
       });
   }
 
-  private updateQuery(patch: Record<string, string | null>): void {
+  private syncUrl(overrides: {
+    brand?: string;
+    kind?: string;
+    date_from?: string;
+    date_to?: string;
+    page?: number;
+  }): void {
+    const brand = overrides.brand !== undefined ? overrides.brand : this.brandFilter();
+    const kind = overrides.kind !== undefined ? overrides.kind : this.kindFilter();
+    const dateFrom = overrides.date_from !== undefined ? overrides.date_from : this.dateFrom();
+    const dateTo = overrides.date_to !== undefined ? overrides.date_to : this.dateTo();
+    const pageNum = overrides.page !== undefined ? overrides.page : this.page();
+
     void this.router.navigate([], {
       relativeTo: this.route,
-      queryParams: patch,
+      queryParams: {
+        brand: brand || null,
+        kind: kind || null,
+        date_from: dateFrom || null,
+        date_to: dateTo || null,
+        page: pageNum > 1 ? String(pageNum) : null,
+      },
       queryParamsHandling: 'merge',
       replaceUrl: true,
-    });
-  }
-
-  protected onContainerChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    this.containerFilter.set(val);
-    this.page.set(1);
-    this.updateQuery({ container: val || null, page: null });
-  }
-
-  protected onKindChange(event: Event): void {
-    const val = (event.target as HTMLSelectElement).value;
-    this.kindFilter.set(val);
-    this.page.set(1);
-    this.updateQuery({ kind: val || null, page: null });
-  }
-
-  protected onDateFromChange(event: Event): void {
-    const val = (event.target as HTMLInputElement).value;
-    this.dateFrom.set(val);
-    this.page.set(1);
-    this.updateQuery({ date_from: val || null, page: null });
-  }
-
-  protected onDateToChange(event: Event): void {
-    const val = (event.target as HTMLInputElement).value;
-    this.dateTo.set(val);
-    this.page.set(1);
-    this.updateQuery({ date_to: val || null, page: null });
-  }
-
-  protected goToPage(targetPage: number): void {
-    if (targetPage < 1 || targetPage > this.totalPages()) return;
-    this.page.set(targetPage);
-    this.updateQuery({ page: targetPage > 1 ? String(targetPage) : null });
-  }
-
-  protected originLabel(mov: EmptyMovementItem): string {
-    if (mov.product && mov.source_type === 'RETURN_FROM_CLIENT') {
-      return `Retour client — ${mov.product.name}`;
-    }
-    if (mov.product && mov.source_type) {
-      return `Retour client — ${mov.product.name}`;
-    }
-    if (mov.source_type === 'empty_count' && mov.source_id !== undefined && mov.source_id !== null) {
-      return `Comptage n° ${mov.source_id}`;
-    }
-    if (mov.product) {
-      return mov.product.name;
-    }
-    return '—';
-  }
-
-  protected canReverse(mov: EmptyMovementItem): boolean {
-    return !mov.reversed_by && mov.kind !== 'CORRECTION';
-  }
-
-  protected openReverseModal(mov: EmptyMovementItem): void {
-    this.reversingMovement.set(mov);
-    this.reverseReason.set('');
-    this.reverseError.set(null);
-  }
-
-  protected closeReverseModal(): void {
-    if (this.submittingReverse()) return;
-    this.reversingMovement.set(null);
-  }
-
-  protected submitReverse(event: Event): void {
-    event.preventDefault();
-    const mov = this.reversingMovement();
-    if (!mov || this.submittingReverse()) return;
-
-    const reason = this.reverseReason().trim();
-    if (!reason) {
-      this.reverseError.set('Le motif est obligatoire.');
-      return;
-    }
-
-    this.reverseError.set(null);
-    this.submittingReverse.set(true);
-
-    this.api.reverseMovement(mov.id, { reason }).subscribe({
-      next: () => {
-        this.submittingReverse.set(false);
-        this.reversingMovement.set(null);
-        this.toast.success('Mouvement corrigé.');
-        this.loadMovements();
-      },
-      error: (err: { message?: string; error?: { message?: string } }) => {
-        this.submittingReverse.set(false);
-        this.reverseError.set(
-          err?.message ?? err?.error?.message ?? 'Impossible de corriger ce mouvement.',
-        );
-      },
     });
   }
 }

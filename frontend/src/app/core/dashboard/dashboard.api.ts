@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+﻿import { Injectable, inject } from '@angular/core';
 import { Observable, catchError, throwError } from 'rxjs';
 
 import { toApiError } from '../models/api-error.model';
@@ -72,6 +72,8 @@ export interface DashboardModulesData {
 
 export interface DashboardSummaryResponse {
   period: DashboardPeriodInfo;
+  depot_id: number | null;
+  scope: 'GLOBAL' | 'DEPOT';
   modules: DashboardModulesData;
 }
 
@@ -79,6 +81,7 @@ export interface DashboardSummaryQuery {
   period?: DashboardPeriodCode;
   date_from?: string;
   date_to?: string;
+  depot?: number | null;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -97,6 +100,13 @@ export class DashboardApiService {
       }
       if (query.date_to?.trim()) {
         params['date_to'] = query.date_to.trim();
+      }
+    }
+
+    if (query.depot !== null && query.depot !== undefined) {
+      const d = typeof query.depot === 'number' ? query.depot : Number(query.depot);
+      if (Number.isFinite(d) && d > 0) {
+        params['depot'] = d;
       }
     }
 

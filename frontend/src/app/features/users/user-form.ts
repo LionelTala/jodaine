@@ -9,6 +9,8 @@ import {
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { UserRole, formatUserRoleLabel } from '../../core/auth/auth.service';
+import { Depot } from '../../core/depots/depot.model';
+import { DepotService } from '../../core/depots/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { EditableUserRole, UserDetail, UsersService } from './users.service';
@@ -96,6 +98,21 @@ function createPasswordMatchValidator(group: AbstractControl): ValidationErrors 
               }
             </div>
           </div>
+
+          @if (form.controls.role.value === 'EMPLOYEE') {
+            <div class="field-group">
+              <label for="depot_id">Dépôt rattaché</label>
+              <select id="depot_id" formControlName="depot_id">
+                <option value="">Aucun dépôt</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+              @if (fieldError('depot'); as err) {
+                <p class="field-error" role="alert">{{ err }}</p>
+              }
+            </div>
+          }
 
           @if (!isEditMode()) {
             <div class="grid-two">
@@ -288,8 +305,10 @@ export class UserFormComponent implements OnInit {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   private readonly usersService = inject(UsersService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
 
+  protected readonly depots = signal<Depot[]>([]);
   protected readonly isEditMode = signal(false);
   protected readonly loadingUser = signal(false);
   protected readonly loadError = signal<string | null>(null);
@@ -307,13 +326,20 @@ export class UserFormComponent implements OnInit {
       last_name: ['', [Validators.required]],
       email: [''],
       role: ['EMPLOYEE' as UserRole, [Validators.required]],
+      depot_id: [''],
       password: ['', [Validators.required, Validators.minLength(6)]],
       password_confirm: ['', [Validators.required]],
     },
     { validators: createPasswordMatchValidator },
   );
 
+
   ngOnInit(): void {
+    this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+      next: (res) => this.depots.set(res.results ?? []),
+      error: () => {},
+    });
+
     const idParam = this.route.snapshot.paramMap.get('id');
     if (idParam) {
       this.isEditMode.set(true);
@@ -333,14 +359,14 @@ export class UserFormComponent implements OnInit {
   }
 
   protected fieldError(
-    field: 'username' | 'first_name' | 'last_name' | 'email' | 'role' | 'password',
+    field: 'username' | 'first_name' | 'last_name' | 'email' | 'role' | 'depot' | 'password',
   ): string | null {
     const srv = this.serverErrors()[field];
     if (srv) {
       return srv;
     }
-    const ctrl = this.form.controls[field];
-    if (ctrl.touched && ctrl.hasError('required')) {
+    const ctrl = field === 'depot' ? null : this.form.controls[field];
+    if (ctrl && ctrl.touched && ctrl.hasError('required')) {
       switch (field) {
         case 'username':
           return "Le nom d'utilisateur est obligatoire.";
@@ -356,7 +382,7 @@ export class UserFormComponent implements OnInit {
           return 'Ce champ est obligatoire.';
       }
     }
-    if (field === 'password' && ctrl.touched && ctrl.hasError('minlength')) {
+    if (field === 'password' && ctrl?.touched && ctrl.hasError('minlength')) {
       return 'Le mot de passe doit contenir au moins 6 caractères.';
     }
     return null;
@@ -377,6 +403,14 @@ export class UserFormComponent implements OnInit {
     return null;
   }
 
+  private parseDepotId(rawVal: string, role: UserRole): number | null {
+    if (role !== 'EMPLOYEE' || !rawVal.trim()) {
+      return null;
+    }
+    const parsed = Number.parseInt(rawVal.trim(), 10);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }
+
   protected onSubmit(): void {
     if (this.submitting()) {
       return;
@@ -388,6 +422,7 @@ export class UserFormComponent implements OnInit {
       this.isEditMode() && !this.canChangeRole() && this.loadedUser()
         ? this.loadedUser()!.role
         : raw.role;
+    const depotId = this.parseDepotId(raw.depot_id, effectiveRole);
 
     if (!this.isEditMode()) {
       if (this.form.invalid || raw.password !== raw.password_confirm) {
@@ -407,7 +442,22 @@ export class UserFormComponent implements OnInit {
           password_confirm: raw.password_confirm,
         })
         .subscribe({
-          next: () => {
+          next: (created) => {
+            if (effectiveRole === 'EMPLOYEE' && depotId !== null) {
+              this.usersService.assignDepot(created.id, depotId).subscribe({
+                next: () => {
+                  this.submitting.set(false);
+                  this.toast.success('Utilisateur créé et dépôt assigné.');
+                  void this.router.navigateByUrl('/utilisateurs');
+                },
+                error: (err: ApiError) => {
+                  this.submitting.set(false);
+                  this.applyServerErrors(err);
+                  this.toast.warning("Utilisateur créé, mais l'assignation du dépôt a échoué.");
+                },
+              });
+              return;
+            }
             this.submitting.set(false);
             this.toast.success('Utilisateur créé avec succès.');
             void this.router.navigateByUrl('/utilisateurs');
@@ -439,10 +489,19 @@ export class UserFormComponent implements OnInit {
         role: effectiveRole,
       })
       .subscribe({
-        next: () => {
-          this.submitting.set(false);
-          this.toast.success('Utilisateur mis à jour.');
-          void this.router.navigateByUrl('/utilisateurs');
+        next: (updated) => {
+          const nextDepotId = effectiveRole === 'EMPLOYEE' ? depotId : null;
+          this.usersService.assignDepot(updated.id, nextDepotId).subscribe({
+            next: () => {
+              this.submitting.set(false);
+              this.toast.success('Utilisateur mis à jour.');
+              void this.router.navigateByUrl('/utilisateurs');
+            },
+            error: (err: ApiError) => {
+              this.submitting.set(false);
+              this.applyServerErrors(err);
+            },
+          });
         },
         error: (err: ApiError) => {
           this.submitting.set(false);
@@ -459,12 +518,14 @@ export class UserFormComponent implements OnInit {
       next: (u) => {
         this.loadedUser.set(u);
         this.canChangeRole.set(Boolean(u.can?.change_role));
+        const currentDepotId = u.depot?.id ?? u.depot_id ?? null;
         this.form.patchValue({
           username: u.username,
           first_name: u.first_name,
           last_name: u.last_name,
           email: u.email ?? '',
           role: u.role,
+          depot_id: currentDepotId !== null ? String(currentDepotId) : '',
         });
         this.loadingUser.set(false);
       },
@@ -476,15 +537,17 @@ export class UserFormComponent implements OnInit {
   }
 
   private applyServerErrors(err: ApiError): void {
-    if (!err.errors) {
-      return;
-    }
-    const map: Record<string, string> = {};
-    for (const [key, list] of Object.entries(err.errors)) {
-      if (list.length > 0) {
-        map[key] = list[0];
+    if (err.errors) {
+      const map: Record<string, string> = {};
+      for (const [key, list] of Object.entries(err.errors)) {
+        if (list.length > 0) {
+          map[key] = list[0];
+        }
       }
+      this.serverErrors.set(map);
     }
-    this.serverErrors.set(map);
+    if (err.message) {
+      this.toast.error(err.message);
+    }
   }
 }

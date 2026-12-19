@@ -1,14 +1,18 @@
 ﻿import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
+import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
   ApiError,
+  CustomerBalance,
   CustomerHistoryEntry,
   CustomerItem,
   CustomersApiService,
 } from '../../core/customers/customers.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 import { PageHeaderComponent } from '../../shared/page-header';
 import { CustomerOrdersHistoryComponent } from './customer-orders-history';
@@ -88,10 +92,16 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
         "
       >
         <div actions class="header-actions">
-          <a routerLink="/clients" class="btn-secondary">Retour à la liste</a>
+          <a [routerLink]="['/clients']" [queryParams]="{ depot: depotId() ?? null }" class="btn-secondary">
+            Retour à la liste
+          </a>
           @if (customer(); as item) {
             @if (canManage()) {
-              <a [routerLink]="['/clients', item.id, 'modifier']" class="btn-primary-orange">
+              <a
+                [routerLink]="['/clients', item.id, 'modifier']"
+                [queryParams]="{ depot: depotId() ?? null }"
+                class="btn-primary-orange"
+              >
                 Modifier
               </a>
               @if (item.is_active) {
@@ -145,13 +155,20 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
           <article class="info-card">
             <div class="info-card__head">
               <h2 class="card-title">Identité et statut</h2>
-              <span
-                class="status-badge"
-                [class.status-badge--active]="item.is_active"
-                [class.status-badge--inactive]="!item.is_active"
-              >
-                {{ item.is_active ? 'Actif' : 'Inactif' }}
-              </span>
+              <div class="info-card__badges">
+                @if (resolvedDepot(); as dep) {
+                  <span class="depot-badge" title="Dépôt du client">
+                    {{ dep.code }} — {{ dep.name }}
+                  </span>
+                }
+                <span
+                  class="status-badge"
+                  [class.status-badge--active]="item.is_active"
+                  [class.status-badge--inactive]="!item.is_active"
+                >
+                  {{ item.is_active ? 'Actif' : 'Inactif' }}
+                </span>
+              </div>
             </div>
 
             <dl class="meta-list">
@@ -217,6 +234,114 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
         </div>
 
         <hr class="section-divider" />
+
+        @if (!balanceForbidden()) {
+          <section
+            class="balance-section"
+            aria-labelledby="customer-balance-title"
+            data-section="financial-situation"
+          >
+            <div class="stats-section__head">
+              <div>
+                <h2 id="customer-balance-title" class="section-heading">
+                  Situation financière
+                </h2>
+                <p class="section-subtitle">
+                  Synthèse des montants dus, des paiements reçus et de la dette actuelle.
+                </p>
+              </div>
+            </div>
+
+            @if (balanceLoading()) {
+              <div class="state-card state-card--compact" role="status" aria-live="polite">
+                <div class="spinner" aria-hidden="true"></div>
+                <p class="state-desc">Chargement de la situation financière…</p>
+              </div>
+            } @else if (balanceError(); as bErr) {
+              <div class="state-card state-card--error state-card--compact" role="alert">
+                <p class="state-title">Erreur lors du chargement</p>
+                <p class="state-desc">{{ bErr }}</p>
+                <button
+                  type="button"
+                  class="btn-secondary btn-sm"
+                  (click)="fetchBalance(customerId()!)"
+                >
+                  Réessayer
+                </button>
+              </div>
+            } @else if (balance(); as bal) {
+              <div class="kpi-grid" role="region" aria-label="Situation financière">
+                <article class="kpi-card">
+                  <span class="kpi-card__label">Total dû</span>
+                  <strong class="kpi-card__value">
+                    {{ formatFcfa(bal.total_due) }}
+                  </strong>
+                  <span class="kpi-card__meta">Somme des commandes validées</span>
+                </article>
+
+                <article class="kpi-card kpi-card--accent-green">
+                  <span class="kpi-card__label">Déjà payé</span>
+                  <strong class="kpi-card__value kpi-card__value--green">
+                    {{ formatFcfa(bal.total_paid) }}
+                  </strong>
+                  <span class="kpi-card__meta">Paiements reçus</span>
+                </article>
+
+                <article
+                  class="kpi-card"
+                  [class.kpi-card--accent-red]="hasDebt()"
+                  [class.kpi-card--accent-green]="!hasDebt()"
+                >
+                  <span class="kpi-card__label">Solde dû</span>
+                  <strong
+                    class="kpi-card__value"
+                    [class.kpi-card__value--red]="hasDebt()"
+                    [class.kpi-card__value--green]="!hasDebt()"
+                  >
+                    {{ formatFcfa(bal.balance) }}
+                  </strong>
+                  @if (hasDebt()) {
+                    <span class="kpi-card__meta">Dette actuelle</span>
+                  } @else {
+                    <span class="kpi-card__meta">Aucune dette</span>
+                  }
+                </article>
+
+                @if (hasCreditLimit()) {
+                  <article class="kpi-card kpi-card--wide">
+                    <span class="kpi-card__label">Limite de crédit</span>
+                    <strong class="kpi-card__value">
+                      {{ formatFcfa(bal.credit_limit) }}
+                    </strong>
+                    <div class="credit-gauge" role="progressbar" [attr.aria-valuenow]="creditUsagePercent()" aria-valuemin="0" aria-valuemax="100">
+                      <div class="credit-gauge__track">
+                        <div
+                          class="credit-gauge__fill"
+                          [class.credit-gauge__fill--danger]="creditUsagePercent() >= 80"
+                          [class.credit-gauge__fill--warn]="creditUsagePercent() >= 50 && creditUsagePercent() < 80"
+                          [style.width.%]="creditUsagePercent()"
+                        ></div>
+                      </div>
+                      <span class="credit-gauge__label">
+                        {{ creditUsagePercent() }}% utilisé ({{ formatFcfa(bal.balance) }} / {{ formatFcfa(bal.credit_limit) }})
+                      </span>
+                    </div>
+                    <span class="kpi-card__meta">Dette actuelle / limite</span>
+                  </article>
+                }
+              </div>
+
+              @if (!hasDebt()) {
+                <div class="empty-stats-banner" role="status">
+                  <p class="empty-stats-banner__title">Aucune dette</p>
+                  <p class="empty-stats-banner__desc">
+                    Ce client n'a pas de dette en cours. Solde : {{ formatFcfa(bal.balance) }}.
+                  </p>
+                </div>
+              }
+            }
+          </section>
+        }
 
         <section
           class="stats-section"
@@ -649,6 +774,26 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
       gap: 0.75rem;
     }
 
+    .info-card__badges {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.3rem 0.6rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
     .card-title {
       margin: 0;
       font-size: 1rem;
@@ -769,6 +914,68 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
 
     .kpi-card--accent-orange {
       border-top-color: var(--jd-orange, #f97316);
+    }
+
+    .kpi-card--accent-green {
+      border-top-color: #16a34a;
+    }
+
+    .kpi-card--accent-red {
+      border-top-color: #b91c1c;
+    }
+
+    .kpi-card__value--green {
+      color: #16a34a;
+    }
+
+    .kpi-card__value--red {
+      color: #b91c1c;
+    }
+
+    .balance-section {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      padding: 1.15rem 1.3rem;
+      box-shadow: 0 1px 3px rgba(10, 42, 102, 0.04);
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .credit-gauge {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+      margin-top: 0.4rem;
+    }
+
+    .credit-gauge__track {
+      width: 100%;
+      height: 8px;
+      background: #e2e8f0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .credit-gauge__fill {
+      height: 100%;
+      background: #16a34a;
+      border-radius: 999px;
+      transition: width 250ms ease;
+    }
+
+    .credit-gauge__fill--warn {
+      background: #ea580c;
+    }
+
+    .credit-gauge__fill--danger {
+      background: #b91c1c;
+    }
+
+    .credit-gauge__label {
+      font-size: 0.78rem;
+      color: #64748b;
     }
 
     .kpi-card--wide {
@@ -1117,12 +1324,15 @@ function summarizeDetails(details: Record<string, unknown> | null | undefined): 
     }
   `],
 })
-export class CustomerDetailComponent implements OnInit {
+export class CustomerDetailComponent implements OnInit, OnDestroy {
   private readonly customersApi = inject(CustomersApiService);
   private readonly statsApi = inject(CustomerStatisticsService);
-  private readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
+  protected readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly formatDate = formatDateTime;
   protected readonly formatDoualaDate = formatDoualaDateTime;
@@ -1138,10 +1348,21 @@ export class CustomerDetailComponent implements OnInit {
     this.statsApi.canViewCustomerStatistics(),
   );
 
-  private readonly customerId = signal<number | null>(null);
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+
+  protected readonly customerId = signal<number | null>(null);
   protected readonly customer = signal<CustomerItem | null>(null);
   protected readonly loadingCustomer = signal<boolean>(false);
   protected readonly customerError = signal<string | null>(null);
+
+  protected readonly resolvedDepot = computed<Depot | null>(() => {
+    const c = this.customer();
+    if (!c || c.depot_id === null || c.depot_id === undefined) return null;
+    const id = Number(c.depot_id);
+    if (!Number.isFinite(id)) return null;
+    return this.depots().find((d) => Number(d.id) === id) ?? null;
+  });
 
   protected readonly selectedPeriod = signal<CustomerPeriodPreset>('ALL');
   protected readonly customDateFrom = signal<string>('');
@@ -1172,13 +1393,53 @@ export class CustomerDetailComponent implements OnInit {
   protected readonly confirmDeactivateOpen = signal<boolean>(false);
   protected readonly togglingStatus = signal<boolean>(false);
 
+  protected readonly balance = signal<CustomerBalance | null>(null);
+  protected readonly balanceLoading = signal<boolean>(false);
+  protected readonly balanceError = signal<string | null>(null);
+  protected readonly balanceForbidden = signal<boolean>(false);
+
+  protected readonly hasDebt = computed<boolean>(() => {
+    const b = this.balance();
+    if (!b) return false;
+    const n = Number(b.balance);
+    return Number.isFinite(n) && n > 0;
+  });
+
+  protected readonly hasCreditLimit = computed<boolean>(() => {
+    const b = this.balance();
+    if (!b) return false;
+    const n = Number(b.credit_limit);
+    return Number.isFinite(n) && n > 0;
+  });
+
+  protected readonly creditUsagePercent = computed<number>(() => {
+    const b = this.balance();
+    if (!b) return 0;
+    const balance = Number(b.balance);
+    const limit = Number(b.credit_limit);
+    if (!Number.isFinite(balance) || !Number.isFinite(limit) || limit <= 0) return 0;
+    return Math.min(100, Math.max(0, Math.round((balance / limit) * 100)));
+  });
+
   protected readonly historyTotalPages = computed<number>(() => {
     const size = Math.max(1, this.historyPageSize());
     return Math.max(1, Math.ceil(this.historyTotal() / size));
   });
 
   ngOnInit(): void {
-    this.route.paramMap.subscribe((params) => {
+    this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+      next: (res) => this.depots.set(res.results ?? []),
+      error: () => this.depots.set([]),
+    });
+
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+    });
+
+    this.route.paramMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
       const rawId = params.get('id');
       const parsed = rawId ? Number.parseInt(rawId, 10) : Number.NaN;
       if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -1195,6 +1456,11 @@ export class CustomerDetailComponent implements OnInit {
     });
   }
 
+  ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
+  }
+
   protected reloadAll(): void {
     const id = this.customerId();
     if (id === null) return;
@@ -1202,6 +1468,33 @@ export class CustomerDetailComponent implements OnInit {
     this.fetchStatistics();
     this.fetchCustomerOrders(1);
     this.fetchHistory(1);
+    this.fetchBalance(id);
+  }
+
+  protected fetchBalance(id: number): void {
+    this.balanceLoading.set(true);
+    this.balanceError.set(null);
+    this.balanceForbidden.set(false);
+
+    this.customersApi.getBalance(id, this.depotId()).subscribe({
+      next: (bal) => {
+        this.balance.set(bal);
+        this.balanceLoading.set(false);
+      },
+      error: (err: ApiError) => {
+        this.balanceLoading.set(false);
+        const status = (err as { status?: number })?.status ?? 0;
+        if (status === 403) {
+          this.balanceForbidden.set(true);
+          this.balance.set(null);
+          return;
+        }
+        this.balanceError.set(
+          err?.message || 'Impossible de charger la situation financière.',
+        );
+        this.balance.set(null);
+      },
+    });
   }
 
   protected onPeriodChange(rawValue: string): void {
@@ -1392,7 +1685,7 @@ export class CustomerDetailComponent implements OnInit {
     this.loadingCustomer.set(true);
     this.customerError.set(null);
 
-    this.customersApi.getById(id).subscribe({
+    this.customersApi.getById(id, null).subscribe({
       next: (data) => {
         this.customer.set(data);
         this.loadingCustomer.set(false);
@@ -1413,7 +1706,7 @@ export class CustomerDetailComponent implements OnInit {
     this.historyError.set(null);
 
     this.customersApi
-      .getHistory(id, { page: targetPage, page_size: this.historyPageSize() })
+      .getHistory(id, { page: targetPage, page_size: this.historyPageSize() }, null)
       .subscribe({
         next: (res) => {
           this.historyItems.set(res.results ?? []);
@@ -1480,3 +1773,4 @@ export class CustomerDetailComponent implements OnInit {
     });
   }
 }
+

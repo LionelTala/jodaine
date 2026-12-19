@@ -13,7 +13,10 @@ import {
   StockApiService,
   StockLevelItem,
   StockStateFilter,
+  isDepotMissing,
 } from '../../core/stock/stock.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
 import { PageHeaderComponent } from '../../shared/page-header';
@@ -42,16 +45,50 @@ import {
       >
         <div actions class="header-actions">
           @if (canReceiveStock()) {
-            <a routerLink="/stock/entrees" class="btn-action-entry">Nouvelle entrée</a>
+            <a
+              [routerLink]="['/stock/entrees']"
+              [queryParams]="{ depot: depotId() ?? null }"
+              class="btn-action-entry"
+            >
+              Nouvelle entrée
+            </a>
           }
           @if (canIssueStock()) {
-            <a routerLink="/stock/sorties" class="btn-action-exit">Nouvelle sortie</a>
+            <a
+              [routerLink]="['/stock/sorties']"
+              [queryParams]="{ depot: depotId() ?? null }"
+              class="btn-action-exit"
+            >
+              Nouvelle sortie
+            </a>
           }
         </div>
       </app-page-header>
 
       <div class="filters-card">
         <div class="filters-grid">
+          @if (showDepotSelector()) {
+            <div class="field">
+              <label class="label" for="stock-depot">Dépôt</label>
+              <select
+                id="stock-depot"
+                class="input"
+                [value]="depotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <div class="field">
+              <label class="label">Dépôt</label>
+              <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+            </div>
+          }
+
           <div class="field">
             <label class="label" for="stock-search">Recherche</label>
             <input
@@ -127,11 +164,14 @@ import {
         </div>
       </div>
 
-      @if (errorMsg()) {
+      @if (needsDepot()) {
+        <div class="list-card" role="status">
+          <p class="state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="muted-text">Utilisez le sélecteur « Dépôt » ci-dessus.</p>
+        </div>
+      } @else if (errorMsg()) {
         <div class="alert-error" role="alert">{{ errorMsg() }}</div>
-      }
-
-      @if (loading()) {
+      } @else if (loading()) {
         <div class="list-card">
           <p class="muted-text">Chargement du stock...</p>
         </div>
@@ -308,8 +348,7 @@ import {
       gap: 1.15rem;
     }
 
-    .filters-card,
-    .list-card {
+    .filters-card, .list-card {
       background: var(--jd-card, #ffffff);
       border: 1px solid var(--jd-border, #e3e8f0);
       border-radius: 14px;
@@ -318,17 +357,17 @@ import {
 
     .filters-grid {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       gap: 0.85rem;
     }
 
-    @media (max-width: 1100px) {
+    @media (max-width: 1200px) {
       .filters-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
       }
     }
 
-    @media (max-width: 600px) {
+    @media (max-width: 640px) {
       .filters-grid {
         grid-template-columns: 1fr;
       }
@@ -357,6 +396,28 @@ import {
       font-size: 0.88rem;
     }
 
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.55rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+      box-sizing: border-box;
+      width: 100%;
+    }
+
+    .state-title {
+      margin: 0 0 0.35rem;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy, #0a2a66);
+    }
+
     .table-wrap {
       overflow-x: auto;
     }
@@ -366,8 +427,7 @@ import {
       border-collapse: collapse;
     }
 
-    .data-table th,
-    .data-table td {
+    .data-table th, .data-table td {
       padding: 0.75rem 0.65rem;
       text-align: left;
       border-bottom: 1px solid var(--jd-border, #e3e8f0);
@@ -391,9 +451,7 @@ import {
       color: var(--jd-muted, #5b6b82);
     }
 
-    .hint-text,
-    .muted-text,
-    .empty-text {
+    .hint-text, .muted-text, .empty-text {
       margin: 0;
       font-size: 0.85rem;
       color: var(--jd-muted, #5b6b82);
@@ -461,15 +519,7 @@ import {
       flex-wrap: wrap;
     }
 
-    .header-actions {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.6rem;
-      flex-wrap: wrap;
-    }
-
-    .btn-action-entry,
-    .btn-action-exit {
+    .btn-action-entry, .btn-action-exit {
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -478,10 +528,8 @@ import {
       border-radius: 8px;
       font-size: 0.85rem;
       font-weight: 600;
-      line-height: 1.25;
       text-decoration: none;
       cursor: pointer;
-      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
     }
 
     .btn-action-entry {
@@ -490,64 +538,25 @@ import {
       border: 1px solid #15803d;
     }
 
-    .btn-action-entry:hover,
-    .btn-action-entry:focus-visible {
-      background: #15803d;
-      border-color: #166534;
-      color: #ffffff;
-    }
-
     .btn-action-exit {
       background: #dc2626;
       color: #ffffff;
       border: 1px solid #b91c1c;
     }
 
-    .btn-action-exit:hover,
-    .btn-action-exit:focus-visible {
-      background: #b91c1c;
-      border-color: #991b1b;
-      color: #ffffff;
-    }
-
-    .btn-action-entry:focus-visible,
-    .btn-action-exit:focus-visible {
-      outline: 2px solid var(--jd-blue-light, #2f80ed);
-      outline-offset: 2px;
-    }
-
     .btn-secondary {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 0.4rem;
       padding: 0.52rem 0.95rem;
       border: 1px solid var(--jd-border, #cbd5e1);
       border-radius: 8px;
-      background: var(--jd-card, #ffffff);
+      background: #ffffff;
       color: var(--jd-navy, #0a2a66);
       font-size: 0.85rem;
       font-weight: 600;
-      line-height: 1.25;
       text-decoration: none;
       cursor: pointer;
-      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-    }
-
-    .btn-secondary:hover:not(:disabled) {
-      background: var(--jd-bg, #f4f7fb);
-      border-color: var(--jd-navy, #0a2a66);
-      color: var(--jd-navy, #0a2a66);
-    }
-
-    .btn-secondary:focus-visible {
-      outline: 2px solid var(--jd-blue-light, #2f80ed);
-      outline-offset: 2px;
-    }
-
-    button:disabled {
-      opacity: 0.55;
-      cursor: not-allowed;
     }
 
     .modal-form {
@@ -608,32 +617,44 @@ import {
       color: var(--jd-muted, #5b6b82);
     }
 
-    .mobile-only {
-      display: none;
-    }
+    .mobile-only { display: none; }
 
     @media (max-width: 767px) {
-      .desktop-only {
-        display: none;
-      }
+      .desktop-only { display: none; }
+      .mobile-only { display: flex; }
+    }
 
-      .mobile-only {
-        display: flex;
-      }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
     }
   `],
 })
 export class StockProductsComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly stockApi = inject(StockApiService);
   private readonly catalogApi = inject(CatalogApiService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
+
+  private readonly destroy$ = new Subject<void>();
 
   protected readonly canSetThreshold = computed(() => this.auth.hasPermission('stock.thresholds'));
   protected readonly canReceiveStock = computed(() => this.auth.hasPermission('stock.receive'));
   protected readonly canIssueStock = computed(() => this.auth.hasPermission('stock.issue'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
 
   protected readonly categories = signal<CategoryItem[]>([]);
   protected readonly brands = signal<BrandItem[]>([]);
@@ -665,39 +686,37 @@ export class StockProductsComponent implements OnInit, OnDestroy {
   private querySub?: Subscription;
 
   ngOnInit(): void {
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
     this.searchSub = this.searchTrigger$.pipe(debounceTime(300)).subscribe((term) => {
       this.page.set(1);
       this.syncUrl({ search: term, page: 1 });
     });
 
-    this.catalogApi.listCategories({ is_active: 'true' }).subscribe({
-      next: (cats) => this.categories.set(cats ?? []),
-    });
-    this.catalogApi.listBrands({ is_active: 'true', page_size: 100 }).subscribe({
-      next: (res) => this.brands.set(res?.results ?? []),
-    });
-
     this.querySub = this.route.queryParamMap.subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
       const search = params.get('search') ?? '';
       const category = params.get('category') ?? '';
       const brand = params.get('brand') ?? '';
       const rawState = (params.get('state') ?? '') as StockStateFilter;
       const validStates: StockStateFilter[] = [
-        '',
-        'NORMAL',
-        'LOW',
-        'CRITICAL',
-        'RUPTURE',
-        'NOT_CONFIGURED',
+        '', 'NORMAL', 'LOW', 'CRITICAL', 'RUPTURE', 'NOT_CONFIGURED',
       ];
       const state = validStates.includes(rawState) ? rawState : '';
-
       const rawActive = params.get('is_active');
       const active: ProductActiveFilter =
         rawActive === 'all' || rawActive === 'false' || rawActive === 'true'
           ? rawActive
           : 'true';
-
       const parsedPage = Number(params.get('page') ?? '1');
       const pageNum = Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
 
@@ -708,74 +727,91 @@ export class StockProductsComponent implements OnInit, OnDestroy {
       this.activeFilter.set(active);
       this.page.set(pageNum);
 
+      if (this.needsDepot()) {
+        this.items.set([]);
+        this.totalCount.set(0);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+
+      this.loadFilterOptions();
       this.fetchLevels();
     });
   }
 
   ngOnDestroy(): void {
+    this.destroy$.next();
+    this.destroy$.complete();
     this.searchSub?.unsubscribe();
     this.querySub?.unsubscribe();
   }
 
-  private syncUrl(overrides: {
-    search?: string;
-    category?: string;
-    brand?: string;
-    state?: StockStateFilter;
-    is_active?: ProductActiveFilter;
-    page?: number;
-  }): void {
-    const search = overrides.search !== undefined ? overrides.search : this.searchInput();
-    const category = overrides.category !== undefined ? overrides.category : this.categoryFilter();
-    const brand = overrides.brand !== undefined ? overrides.brand : this.brandFilter();
-    const state = overrides.state !== undefined ? overrides.state : this.stateFilter();
-    const active = overrides.is_active !== undefined ? overrides.is_active : this.activeFilter();
-    const pageNum = overrides.page !== undefined ? overrides.page : this.page();
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    this.syncUrl({ page: 1 });
+    if (valid !== null) {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { depot: valid, page: null },
+        queryParamsHandling: 'merge',
+      });
+    } else {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: { depot: null, page: null },
+        queryParamsHandling: 'merge',
+      });
+    }
+  }
 
-    const queryParams: Record<string, string | null> = {
-      search: search.trim() ? search.trim() : null,
-      category: category || null,
-      brand: brand || null,
-      state: state || null,
-      is_active: active === 'true' ? null : active,
-      page: pageNum > 1 ? String(pageNum) : null,
-    };
-
-    void this.router.navigate([], {
-      relativeTo: this.route,
-      queryParams,
-      queryParamsHandling: 'merge',
-      replaceUrl: true,
+  private loadFilterOptions(): void {
+    if (this.needsDepot()) return;
+    this.catalogApi.listCategories({ is_active: 'true' }, this.depotId()).subscribe({
+      next: (cats) => this.categories.set(cats ?? []),
+      error: () => this.categories.set([]),
+    });
+    this.catalogApi.listBrands({ is_active: 'true', page_size: 100 }, this.depotId()).subscribe({
+      next: (res) => this.brands.set(res?.results ?? []),
+      error: () => this.brands.set([]),
     });
   }
 
   protected fetchLevels(): void {
+    if (this.needsDepot()) return;
     this.loading.set(true);
     this.errorMsg.set(null);
 
     this.stockApi
-      .listLevels({
-        search: this.searchInput(),
-        category: this.categoryFilter(),
-        brand: this.brandFilter(),
-        state: this.stateFilter(),
-        is_active: this.activeFilter(),
-        page: this.page(),
-        page_size: this.pageSize(),
-      })
+      .listLevels(
+        {
+          search: this.searchInput(),
+          category: this.categoryFilter(),
+          brand: this.brandFilter(),
+          state: this.stateFilter(),
+          is_active: this.activeFilter(),
+          page: this.page(),
+          page_size: this.pageSize(),
+        },
+        this.depotId(),
+      )
       .subscribe({
         next: (res) => {
           this.items.set(res?.results ?? []);
           this.totalCount.set(res?.count ?? 0);
-          if (res?.page) {
-            this.page.set(res.page);
-          }
+          if (res?.page) this.page.set(res.page);
           this.loading.set(false);
         },
         error: (err: { message?: string; error?: { message?: string } }) => {
           this.loading.set(false);
           this.errorMsg.set(
-            err?.message ?? err?.error?.message ?? 'Impossible de charger le stock des produits.',
+            isDepotMissing(err as never)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err?.message ?? err?.error?.message ?? 'Impossible de charger le stock des produits.',
           );
         },
       });
@@ -822,9 +858,7 @@ export class StockProductsComponent implements OnInit, OnDestroy {
   }
 
   protected productMeta(row: StockLevelItem): string {
-    const parts = [row.product.reference, row.product.brand_name, row.product.volume_label].filter(
-      Boolean,
-    );
+    const parts = [row.product.reference, row.product.brand_name, row.product.volume_label].filter(Boolean);
     return parts.join(' · ');
   }
 
@@ -895,7 +929,7 @@ export class StockProductsComponent implements OnInit, OnDestroy {
     this.savingThreshold.set(true);
     this.thresholdError.set(null);
 
-    this.stockApi.setThreshold(target.product.id, payloadValue).subscribe({
+    this.stockApi.setThreshold(target.product.id, payloadValue, this.depotId()).subscribe({
       next: () => {
         this.savingThreshold.set(false);
         this.editingRow.set(null);
@@ -905,17 +939,10 @@ export class StockProductsComponent implements OnInit, OnDestroy {
       error: (err: {
         message?: string;
         errors?: Record<string, string[] | string> | null;
-        error?: {
-          message?: string;
-          errors?: Record<string, string[] | string> | null;
-          threshold_packs?: string[] | string;
-        };
+        error?: { message?: string; errors?: Record<string, string[] | string> | null; threshold_packs?: string[] | string };
       }) => {
         this.savingThreshold.set(false);
-        const fieldErr =
-          err?.errors?.['threshold_packs'] ??
-          err?.error?.errors?.['threshold_packs'] ??
-          err?.error?.['threshold_packs'];
+        const fieldErr = err?.errors?.['threshold_packs'] ?? err?.error?.errors?.['threshold_packs'] ?? err?.error?.['threshold_packs'];
         if (fieldErr) {
           this.thresholdError.set(Array.isArray(fieldErr) ? String(fieldErr[0]) : String(fieldErr));
           return;
@@ -924,6 +951,36 @@ export class StockProductsComponent implements OnInit, OnDestroy {
           err?.message ?? err?.error?.message ?? 'Impossible de mettre à jour le seuil.',
         );
       },
+    });
+  }
+
+  private syncUrl(overrides: {
+    search?: string;
+    category?: string;
+    brand?: string;
+    state?: StockStateFilter;
+    is_active?: ProductActiveFilter;
+    page?: number;
+  } = {}): void {
+    const search = overrides.search !== undefined ? overrides.search : this.searchInput();
+    const category = overrides.category !== undefined ? overrides.category : this.categoryFilter();
+    const brand = overrides.brand !== undefined ? overrides.brand : this.brandFilter();
+    const state = overrides.state !== undefined ? overrides.state : this.stateFilter();
+    const active = overrides.is_active !== undefined ? overrides.is_active : this.activeFilter();
+    const pageNum = overrides.page !== undefined ? overrides.page : this.page();
+
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: {
+        search: search.trim() ? search.trim() : null,
+        category: category || null,
+        brand: brand || null,
+        state: state || null,
+        is_active: active === 'true' ? null : active,
+        page: pageNum > 1 ? String(pageNum) : null,
+      },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
     });
   }
 }

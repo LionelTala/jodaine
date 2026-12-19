@@ -1,5 +1,6 @@
-﻿import { Component, HostListener, OnInit, computed, inject, input, output, signal } from '@angular/core';
+﻿import { Component, HostListener, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
 
+import { AuthService } from '../../core/auth/auth.service';
 import {
   BankSummary,
   BankTransaction,
@@ -7,7 +8,9 @@ import {
   BankingApiService,
   formatBankDecimal,
 } from '../../core/banking/banking.api';
+import { Depot } from '../../core/models/depot.model';
 import { ApiError } from '../../core/orders/orders.api';
+import { DepotService } from '../../core/services/depot.service';
 import { ToastService } from '../../core/toast/toast';
 
 const ALLOWED_MIME_TYPES = new Set([
@@ -66,6 +69,30 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
       <form class="jd-form-body" (submit)="onSubmit($event)" novalidate>
         <div class="jd-form-grid">
+          @if (isAdmin()) {
+            <div class="jd-field jd-field--span2">
+              <label class="jd-label" for="bof-depot">
+                Dépôt <span class="jd-req">*</span>
+              </label>
+              <select
+                id="bof-depot"
+                class="jd-control"
+                [class.jd-control--invalid]="!!depotError()"
+                [value]="selectedDepotId() ?? ''"
+                (change)="onDepotChange($event)"
+                [disabled]="submitting()"
+              >
+                <option value="">— Sélectionner un dépôt —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+              @if (depotError(); as dErr) {
+                <span class="jd-field-error">{{ dErr }}</span>
+              }
+            </div>
+          }
+
           <div class="jd-field">
             <label class="jd-label" for="bof-amount">
               Montant (FCFA) <span class="jd-req">*</span>
@@ -97,21 +124,6 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
             />
           </div>
 
-          <div class="jd-field">
-            <label class="jd-label" for="bof-ext-ref">Référence éventuelle</label>
-            <input
-              id="bof-ext-ref"
-              type="text"
-              class="jd-control"
-              placeholder="Référence bordereau / chèque / virement"
-              [value]="externalReference()"
-              (input)="externalReference.set($any($event.target).value); extRefError.set(null)"
-              [disabled]="submitting()"
-            />
-            @if (extRefError(); as eErr) {
-              <span class="jd-field-error">{{ eErr }}</span>
-            }
-          </div>
 
           <div class="jd-field">
             <div class="jd-label-row">
@@ -143,8 +155,7 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
           <div class="jd-field jd-field--span2">
             <label class="jd-label" for="bof-attachment">
-              Justificatif obligatoire (PDF, JPG, JPEG, PNG — 5 Mo max)
-              <span class="jd-req">*</span>
+              Justificatif (facultatif — PDF, JPG, JPEG, PNG, 5 Mo max)
             </label>
             <input
               id="bof-attachment"
@@ -338,6 +349,10 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
       background: #ffffff;
     }
 
+    .jd-control--invalid {
+      border-color: #dc2626;
+    }
+
     .jd-file-meta {
       display: flex;
       align-items: center;
@@ -413,14 +428,27 @@ const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 })
 export class BankingOperationFormComponent implements OnInit {
   private readonly bankingApi = inject(BankingApiService);
+  private readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
 
   readonly direction = input.required<BankTransactionDirection>();
+  readonly depotId = input<number | null>(null);
   readonly created = output<BankTransaction>();
   readonly cancelledForm = output<void>();
 
   protected readonly formatAmount = formatBankDecimal;
   protected readonly isDeposit = computed<boolean>(() => this.direction() === 'DEPOSIT');
+
+  protected readonly isAdmin = computed<boolean>(() => {
+    const u = this.auth.user();
+    if (!u) return false;
+    return u.role === 'ADMIN' || u.role === 'SUPER_ADMIN';
+  });
+
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly selectedDepotId = signal<number | null>(null);
+  protected readonly depotError = signal<string | null>(null);
 
   protected readonly summary = signal<BankSummary | null>(null);
   protected readonly loadingSummary = signal<boolean>(false);
@@ -429,19 +457,41 @@ export class BankingOperationFormComponent implements OnInit {
   protected readonly amount = signal<string>('');
   protected readonly operationDate = signal<string>(this.todayIso());
   protected readonly description = signal<string>('');
-  protected readonly externalReference = signal<string>('');
   protected readonly selectedFile = signal<File | null>(null);
 
   protected readonly globalError = signal<string | null>(null);
   protected readonly amountError = signal<string | null>(null);
   protected readonly descriptionError = signal<string | null>(null);
-  protected readonly extRefError = signal<string | null>(null);
   protected readonly attachmentError = signal<string | null>(null);
 
   ngOnInit(): void {
+    if (this.isAdmin()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => {
+          const list = res.results ?? [];
+          this.depots.set(list);
+          const fromInput = this.depotId();
+          if (fromInput !== null && list.some((d) => d.id === fromInput)) {
+            this.selectedDepotId.set(fromInput);
+          }
+        },
+        error: () => {
+          this.depots.set([]);
+        },
+      });
+    }
+
     if (!this.isDeposit()) {
       this.loadSummary();
     }
+  }
+
+  protected onDepotChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value;
+    const parsed = val ? Number.parseInt(val, 10) : null;
+    const valid = parsed !== null && Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    this.selectedDepotId.set(valid);
+    this.depotError.set(null);
   }
 
   @HostListener('document:keydown.escape')
@@ -459,7 +509,7 @@ export class BankingOperationFormComponent implements OnInit {
 
   private loadSummary(): void {
     this.loadingSummary.set(true);
-    this.bankingApi.getSummary().subscribe({
+    this.bankingApi.getSummary({}, this.isAdmin() ? this.selectedDepotId() : this.depotId()).subscribe({
       next: (s) => {
         this.summary.set(s);
         this.loadingSummary.set(false);
@@ -530,8 +580,8 @@ export class BankingOperationFormComponent implements OnInit {
     this.globalError.set(null);
     this.amountError.set(null);
     this.descriptionError.set(null);
-    this.extRefError.set(null);
     this.attachmentError.set(null);
+    this.depotError.set(null);
 
     const normalizedAmount = this.normalizeDecimal(this.amount());
     const file = this.selectedFile();
@@ -543,28 +593,36 @@ export class BankingOperationFormComponent implements OnInit {
       hasClientError = true;
     }
 
-    if (!file) {
-      this.attachmentError.set('Le justificatif est obligatoire.');
+    if (this.isAdmin() && this.selectedDepotId() === null) {
+      this.depotError.set('Veuillez sélectionner un dépôt.');
       hasClientError = true;
     }
 
-    if (hasClientError || !normalizedAmount || !file) {
+    if (hasClientError || !normalizedAmount) {
       return;
     }
 
     this.submitting.set(true);
 
-    const payload = {
+    const payload: {
+      amount: string;
+      description: string;
+      date: string;
+      attachment?: File;
+    } = {
       amount: normalizedAmount,
       description: this.description().trim(),
-      external_reference: this.externalReference().trim(),
       date: this.operationDate(),
-      attachment: file,
     };
+    if (file) {
+      payload.attachment = file;
+    }
+
+    const payloadDepotId = this.isAdmin() ? this.selectedDepotId() : null;
 
     const request$ = this.isDeposit()
-      ? this.bankingApi.createDeposit(payload)
-      : this.bankingApi.createWithdrawal(payload);
+      ? this.bankingApi.createDeposit(payload, payloadDepotId)
+      : this.bankingApi.createWithdrawal(payload, payloadDepotId);
 
     request$.subscribe({
       next: (createdTx) => {
@@ -576,7 +634,6 @@ export class BankingOperationFormComponent implements OnInit {
         );
         this.amount.set('');
         this.description.set('');
-        this.externalReference.set('');
         this.clearFile();
         this.created.emit(createdTx);
       },
@@ -586,14 +643,17 @@ export class BankingOperationFormComponent implements OnInit {
         if (fieldErrs['amount']?.length) {
           this.amountError.set(fieldErrs['amount'].join(' '));
         }
+        if (fieldErrs['depot']?.length) {
+          this.depotError.set(fieldErrs['depot'].join(' '));
+        }
+        if (fieldErrs['depot_id']?.length) {
+          this.depotError.set(fieldErrs['depot_id'].join(' '));
+        }
         if (fieldErrs['attachment']?.length) {
           this.attachmentError.set(fieldErrs['attachment'].join(' '));
         }
         if (fieldErrs['description']?.length) {
           this.descriptionError.set(fieldErrs['description'].join(' '));
-        }
-        if (fieldErrs['external_reference']?.length) {
-          this.extRefError.set(fieldErrs['external_reference'].join(' '));
         }
         if (err?.message) {
           this.globalError.set(err.message);
@@ -605,3 +665,5 @@ export class BankingOperationFormComponent implements OnInit {
     });
   }
 }
+
+

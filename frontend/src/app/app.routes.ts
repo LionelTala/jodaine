@@ -161,10 +161,29 @@ export const routes: Routes = [
       },
       {
         path: 'commandes',
+        pathMatch: 'full',
+        redirectTo: 'commandes/tableau-de-bord',
+      },
+      {
+        path: 'commandes/tableau-de-bord',
         canActivate: [permissionGuard('orders.view')],
-        data: { breadcrumb: 'Commandes' },
+        data: { breadcrumb: 'Tableau de bord' },
         loadComponent: () =>
-          import('./features/orders/orders-list').then((m) => m.OrdersListComponent),
+          import('./features/orders/orders-dashboard').then((m) => m.OrdersDashboardComponent),
+      },
+      {
+        path: 'commandes/ventes',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Ventes' },
+        loadComponent: () =>
+          import('./features/orders/orders-ventes').then((m) => m.OrdersVentesComponent),
+      },
+      {
+        path: 'commandes/dettes',
+        canActivate: [permissionGuard('orders.view')],
+        data: { breadcrumb: 'Dettes' },
+        loadComponent: () =>
+          import('./features/orders/orders-dettes').then((m) => m.OrdersDettesComponent),
       },
       {
         path: 'commandes/nouvelle',
@@ -173,13 +192,7 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/orders/order-create').then((m) => m.OrderCreateComponent),
       },
-      {
-        path: 'commandes/historique',
-        canActivate: [permissionGuard('orders.view')],
-        data: { breadcrumb: 'Historique commandes' },
-        loadComponent: () =>
-          import('./features/orders/order-history').then((m) => m.OrderHistoryComponent),
-      },
+
       {
         path: 'commandes/client/:customerId',
         canActivate: [permissionGuard('orders.view')],
@@ -302,6 +315,27 @@ export const routes: Routes = [
               import('./features/catalog/product-detail').then((m) => m.ProductDetailComponent),
           },
         ],
+      },
+      {
+        path: 'depots',
+        canActivate: [roleGuard('SUPER_ADMIN', 'ADMIN')],
+        data: { breadcrumb: 'Dépôts' },
+        loadComponent: () =>
+          import('./features/depots/depots-list').then((m) => m.DepotsListComponent),
+      },
+      {
+        path: 'depots/new',
+        canActivate: [roleGuard('SUPER_ADMIN', 'ADMIN')],
+        data: { breadcrumb: 'Nouveau dépôt' },
+        loadComponent: () =>
+          import('./features/depots/depot-form').then((m) => m.DepotFormComponent),
+      },
+      {
+        path: 'depots/:id/edit',
+        canActivate: [roleGuard('SUPER_ADMIN', 'ADMIN')],
+        data: { breadcrumb: 'Modifier le dépôt' },
+        loadComponent: () =>
+          import('./features/depots/depot-form').then((m) => m.DepotFormComponent),
       },
       {
         path: 'utilisateurs',

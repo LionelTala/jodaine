@@ -5,13 +5,20 @@ import { Subject, Subscription, debounceTime, of, switchMap, tap } from 'rxjs';
 import { AuthService } from '../../core/auth/auth.service';
 import {
   BrandItem,
-  CatalogApiService,
+  CatalogService,
   CategoryItem,
   PackagingType,
   ProductDetail,
   SubcategoryPreviewResponse,
   UpdateProductPayload,
+  isDepotMissing,
 } from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
+import { NavigationService } from '../../core/navigation/navigation.service';
+import { ToastService } from '../../core/toast/toast';
+import { PageHeaderComponent } from '../../shared/page-header';
+
 interface ApiErrorLike {
   message?: string;
   errors?: Record<string, string[] | string> | null;
@@ -19,10 +26,8 @@ interface ApiErrorLike {
     message?: string;
     errors?: Record<string, string[] | string> | null;
   };
+  status?: number;
 }
-import { NavigationService } from '../../core/navigation/navigation.service';
-import { ToastService } from '../../core/toast/toast';
-import { PageHeaderComponent } from '../../shared/page-header';
 
 type FieldKey =
   | 'name'
@@ -70,9 +75,42 @@ function coerceId(raw: string): number | string {
       <app-page-header
         [title]="pageTitle()"
         [subtitle]="isEditMode() ? '' : 'Renseignez le produit et ses prix : ils sont tous obligatoires.'"
-      />
+      >
+        <div actions class="depot-slot">
+          @if (isEditMode()) {
+            @if (auth.user()?.depot; as empDepot) {
+              <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+            } @else if (existingProduct()?.depot; as prodDepot) {
+              <span class="depot-badge" title="Dépôt du produit">
+                {{ prodDepot.code }} — {{ prodDepot.name }}
+              </span>
+            }
+          } @else if (showDepotSelector()) {
+            <label for="form-depot" class="depot-label">Dépôt</label>
+            <select
+              id="form-depot"
+              class="depot-select"
+              [value]="depotId() ?? ''"
+              (change)="onDepotChange($event)"
+            >
+              <option value="">— Sélectionner —</option>
+              @for (d of depots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+        </div>
+      </app-page-header>
 
-      @if (!canManage()) {
+      @if (needsDepot()) {
+        <div class="card-section">
+          <p class="muted-text" role="status">
+            Veuillez sélectionner un dépôt pour accéder au formulaire.
+          </p>
+        </div>
+      } @else if (!canManage()) {
         <div class="alert-error" role="alert">
           Vous ne disposez pas de la permission requise (products.manage) pour accéder à ce formulaire.
         </div>
@@ -475,6 +513,43 @@ function coerceId(raw: string): number | string {
       gap: 1.25rem;
     }
 
+    .depot-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 14rem;
+    }
+
+    .depot-label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .depot-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.5rem 0.7rem;
+      font-size: 0.88rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.45rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.85rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
+    }
+
     .form-layout {
       display: flex;
       flex-direction: column;
@@ -685,13 +760,25 @@ function coerceId(raw: string): number | string {
 export class ProductFormComponent implements OnInit, OnDestroy {
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
-  private readonly auth = inject(AuthService);
-  private readonly catalogApi = inject(CatalogApiService);
+  protected readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  private readonly depotService = inject(DepotService);
   private readonly nav = inject(NavigationService);
   private readonly toast = inject(ToastService);
 
   protected readonly formatThousands = formatThousands;
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
+
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => !this.isEditMode() && this.showDepotSelector() && this.depotId() === null,
+  );
 
   private productId: string | null = null;
   protected readonly isEditMode = computed(() => this.productId !== null);
@@ -841,7 +928,7 @@ export class ProductFormComponent implements OnInit, OnDestroy {
             return of(null);
           }
           const reqId = ++this.previewSeq;
-          return this.catalogApi.previewSubcategory(catId, price, pkg).pipe(
+          return this.catalogApi.previewSubcategory(catId, price, pkg, this.depotId()).pipe(
             tap((res) => {
               if (reqId !== this.previewSeq) return;
               this.subcategoryPreview.set(res);
@@ -868,6 +955,24 @@ export class ProductFormComponent implements OnInit, OnDestroy {
     const rawId = this.route.snapshot.paramMap.get('id');
     this.productId = rawId ? String(rawId) : null;
 
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    // Source de verite : ?depot= dans l'URL (comme les autres ecrans).
+    const qDepotRaw = this.route.snapshot.queryParamMap.get('depot');
+    const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+    const initialDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+    this.depotId.set(initialDepotId);
+
+    // En edition, le produit a deja un depot : le backend le connait, pas besoin
+    // d'exiger ?depot=. En creation, un depot est obligatoire (needsDepot()).
+    if (this.needsDepot()) {
+      return;
+    }
     if (!this.canManage()) {
       return;
     }
@@ -879,38 +984,79 @@ export class ProductFormComponent implements OnInit, OnDestroy {
     this.previewSub?.unsubscribe();
   }
 
+  protected onDepotChange(event: Event): void {
+    if (this.isEditMode()) {
+      // Le depot d'un produit existant est immuable : on ignore tout changement.
+      return;
+    }
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+
+    // Met a jour l'URL (?depot=) pour rester coherent entre les ecrans.
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid },
+      queryParamsHandling: 'merge',
+      replaceUrl: true,
+    });
+
+    if (valid === null) {
+      // On efface les donnees deja chargees pour eviter toute confusion.
+      this.categories.set([]);
+      this.brands.set([]);
+      this.subcategoryPreview.set(null);
+      this.subcategoryShiftMessage.set(null);
+      return;
+    }
+    // Recharge les donnees dependantes du depot.
+    if (!this.loadingInitial()) {
+      this.loadInitialData();
+    }
+  }
+
   private loadInitialData(): void {
+    if (this.needsDepot() || !this.canManage()) return;
+
     this.loadingInitial.set(true);
     this.loadError.set(null);
 
-    this.catalogApi.listCategories({ is_active: 'true' }).subscribe({
+    this.catalogApi.listCategories({ is_active: 'true' }, this.depotId()).subscribe({
       next: (cats) => {
         this.categories.set(cats ?? []);
-        this.catalogApi.listBrands({ is_active: 'true', page_size: 100 }).subscribe({
-          next: (brandsRes) => {
-            this.brands.set(brandsRes.results ?? []);
-            if (this.productId) {
-              this.loadExistingProduct(this.productId);
-            } else {
-              this.emptyReturnRequired.set(this.packagingType() === 'CRATE');
+        this.catalogApi
+          .listBrands({ is_active: 'true', page_size: 100 }, this.depotId())
+          .subscribe({
+            next: (brandsRes) => {
+              this.brands.set(brandsRes.results ?? []);
+              if (this.productId) {
+                this.loadExistingProduct(this.productId);
+              } else {
+                this.emptyReturnRequired.set(this.packagingType() === 'CRATE');
+                this.loadingInitial.set(false);
+              }
+            },
+            error: (err: ApiErrorLike) => {
               this.loadingInitial.set(false);
-            }
-          },
-          error: (err: ApiErrorLike) => {
-            this.loadingInitial.set(false);
-            this.loadError.set(err.message || 'Impossible de charger les marques.');
-          },
-        });
+              this.loadError.set(err.message || 'Impossible de charger les marques.');
+            },
+          });
       },
       error: (err: ApiErrorLike) => {
         this.loadingInitial.set(false);
-        this.loadError.set(err.message ?? err.error?.message ?? 'Impossible de charger les catégories.');
+        this.loadError.set(
+          isDepotMissing(err as never)
+            ? 'Veuillez sélectionner un dépôt pour accéder au formulaire.'
+            : err.message ?? err.error?.message ?? 'Impossible de charger les catégories.',
+        );
       },
     });
   }
 
   private loadExistingProduct(id: string): void {
-    this.catalogApi.getProduct(id).subscribe({
+    this.catalogApi.getProduct(id, null).subscribe({
       next: (prod) => {
         this.existingProduct.set(prod);
         const catObj = typeof prod.category === 'object' && prod.category ? prod.category : null;
@@ -1007,7 +1153,11 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       },
       error: (err: ApiErrorLike) => {
         this.loadingInitial.set(false);
-        this.loadError.set(err.message || 'Impossible de charger le produit.');
+        this.loadError.set(
+          isDepotMissing(err as never)
+            ? 'Veuillez sélectionner un dépôt pour accéder au formulaire.'
+            : err.message || 'Impossible de charger le produit.',
+        );
       },
     });
   }
@@ -1306,7 +1456,7 @@ export class ProductFormComponent implements OnInit, OnDestroy {
         payload.sale_price_half_pack = this.parsedSaleHalf()!;
       }
 
-      this.catalogApi.createProduct(payload).subscribe({
+      this.catalogApi.createProduct(payload, this.depotId()).subscribe({
         next: (created) => {
           this.submitting.set(false);
           const subChangedName = this.extractSubcategoryChangedName(created);
@@ -1367,7 +1517,7 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       patch.change_note = note;
     }
 
-    this.catalogApi.updateProduct(id, patch).subscribe({
+    this.catalogApi.updateProduct(id, patch, null).subscribe({
       next: (updated) => {
         this.submitting.set(false);
         const subChangedName = this.extractSubcategoryChangedName(updated);

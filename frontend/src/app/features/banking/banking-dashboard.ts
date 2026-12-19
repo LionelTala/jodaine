@@ -1,4 +1,4 @@
-import { 
+﻿import { 
   ChangeDetectionStrategy, 
   Component, 
   OnInit, 
@@ -6,20 +6,25 @@ import {
   inject, 
   signal 
 } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
   BankAccount,
   BankSummary,
   BankTransaction,
+  BankTransactionsQuery,
   BankingApiService,
   formatBankDateTime,
   formatBankDecimal,
 } from '../../core/banking/banking.api';
 import { ApiError } from '../../core/orders/orders.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
+import { isDepotMissing } from '../../core/banking/banking.api';
 import { ToastService } from '../../core/toast/toast';
 import { PageHeaderComponent } from '../../shared/page-header';
+import { BankingAccountHistoryComponent } from './banking-account-history';
 
 // --- GESTION DES DATES ---
 export type DatePreset = 
@@ -110,7 +115,7 @@ function formatScaled(scaled: bigint, scale = 2): string {
 @Component({
   selector: 'app-banking-dashboard',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [RouterLink, PageHeaderComponent],
+  imports: [RouterLink, PageHeaderComponent, BankingAccountHistoryComponent],
   template: `
     <section class="jd-bank-page">
       <app-page-header
@@ -118,23 +123,59 @@ function formatScaled(scaled: bigint, scale = 2): string {
         subtitle="Suivi du compte bancaire unique, du solde et des derniers mouvements."
       >
         <div actions class="jd-header-actions">
-          <a routerLink="/banque/operations" class="jd-btn-secondary">
+          @if (showDepotSelector()) {
+            <div class="depot-selector">
+              <label class="depot-selector__label" for="dash-depot">Dépôt</label>
+              <select
+                id="dash-depot"
+                class="depot-selector__select"
+                [value]="depotId() ?? ''"
+                (change)="onDepotChange($event)"
+              >
+                <option value="">— Sélectionner —</option>
+                @for (d of depots(); track d.id) {
+                  <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+                }
+              </select>
+            </div>
+          } @else if (auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          }
+          <a
+            routerLink="/banque/operations"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
             Liste des opérations
           </a>
-          <a routerLink="/banque/rapports" class="jd-btn-secondary">
+          <a
+            routerLink="/banque/rapports"
+            [queryParams]="{ depot: depotId() }"
+            class="jd-btn-secondary"
+          >
             Rapports PDF
           </a>
+          @if (canDownloadReport()) {
+            <button
+              type="button"
+              class="jd-btn-secondary"
+              [disabled]="downloadingReport() || needsDepot()"
+              (click)="downloadReportPdf()"
+            >
+              {{ downloadingReport() ? 'Génération…' : 'Rapport PDF' }}
+            </button>
+          }
           @if (canCreate()) {
             <a
               routerLink="/banque/operations"
-              [queryParams]="{ action: 'deposit' }"
+              [queryParams]="{ action: 'deposit', depot: depotId() }"
               class="jd-btn-secondary"
             >
               + Nouveau dépôt
             </a>
             <a
               routerLink="/banque/operations"
-              [queryParams]="{ action: 'withdrawal' }"
+              [queryParams]="{ action: 'withdrawal', depot: depotId() }"
               class="jd-btn-primary"
             >
               + Nouveau retrait
@@ -188,7 +229,12 @@ function formatScaled(scaled: bigint, scale = 2): string {
         }
       </section>
 
-      @if (loading()) {
+      @if (needsDepot()) {
+        <div class="jd-state-box" role="status">
+          <p class="jd-state-title">Veuillez sélectionner un dépôt pour afficher les données.</p>
+          <p class="jd-state-desc">Utilisez le sélecteur « Dépôt » en haut de page.</p>
+        </div>
+      } @else if (loading()) {
         <div class="jd-state-box" role="status" aria-live="polite">
           <div class="jd-spinner" aria-hidden="true"></div>
           <p class="jd-state-title">Chargement des informations bancaires…</p>
@@ -223,6 +269,13 @@ function formatScaled(scaled: bigint, scale = 2): string {
                 >
                   {{ acc.is_active ? 'Actif' : 'Inactif' }}
                 </span>
+                <button
+                  type="button"
+                  class="jd-btn-secondary"
+                  (click)="accountHistoryOpen.set(true)"
+                >
+                  Voir l’historique
+                </button>
                 @if (canManageAccount()) {
                   <button
                     type="button"
@@ -362,7 +415,11 @@ function formatScaled(scaled: bigint, scale = 2): string {
         <section class="jd-card" aria-labelledby="recent-bank-ops-title">
           <div class="jd-card__head">
             <h2 id="recent-bank-ops-title" class="jd-card__title">Derniers mouvements</h2>
-            <a routerLink="/banque/operations" class="jd-link-action">
+            <a
+              routerLink="/banque/operations"
+              [queryParams]="{ depot: depotId() }"
+              class="jd-link-action"
+            >
               Voir toutes les opérations →
             </a>
           </div>
@@ -386,7 +443,10 @@ function formatScaled(scaled: bigint, scale = 2): string {
                   @for (tx of recentTransactions(); track tx.id) {
                     <tr>
                       <td class="jd-td-ref">
-                        <a [routerLink]="['/banque/operations']" [queryParams]="{ search: tx.reference }">
+                        <a
+                          [routerLink]="['/banque/operations']"
+                          [queryParams]="{ search: tx.reference, depot: depotId() }"
+                        >
                           {{ tx.reference }}
                         </a>
                       </td>
@@ -425,6 +485,13 @@ function formatScaled(scaled: bigint, scale = 2): string {
           }
         </section>
       }
+
+      @if (accountHistoryOpen()) {
+        <app-banking-account-history
+          [depotId]="depotId()"
+          (closed)="accountHistoryOpen.set(false)"
+        />
+      }
     </section>
   `,
   styles: [`
@@ -441,6 +508,41 @@ function formatScaled(scaled: bigint, scale = 2): string {
       align-items: center;
       gap: 0.65rem;
       flex-wrap: wrap;
+    }
+
+    .depot-selector {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .depot-selector__label {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #0a2a66;
+    }
+
+    .depot-selector__select {
+      box-sizing: border-box;
+      padding: 0.45rem 0.6rem;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #ffffff;
+      color: #0f172a;
+      font-size: 0.85rem;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.5rem 0.7rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .jd-btn-primary {
@@ -857,15 +959,36 @@ function formatScaled(scaled: bigint, scale = 2): string {
 })
 export class BankingDashboardComponent implements OnInit {
   private readonly bankingApi = inject(BankingApiService);
-  private readonly auth = inject(AuthService);
+  protected readonly auth = inject(AuthService);
   private readonly toast = inject(ToastService);
+  private readonly depotService = inject(DepotService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   protected readonly formatAmount = formatBankDecimal;
   protected readonly formatDate = formatBankDateTime;
 
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+  protected readonly needsDepot = computed(
+    () => this.showDepotSelector() && this.depotId() === null,
+  );
+
   protected readonly canCreate = computed<boolean>(() =>
     this.auth.hasPermission('banking.create'),
   );
+
+  protected readonly canDownloadReport = computed<boolean>(() => {
+    if (this.auth.hasPermission('banking.view')) return true;
+    const u = this.auth.user() as { role?: string; is_superuser?: boolean } | null;
+    const roleUpper = String(u?.role ?? '').toUpperCase();
+    return Boolean(u?.is_superuser) || roleUpper === 'ADMIN' || roleUpper === 'SUPER_ADMIN';
+  });
 
   protected readonly canManageAccount = computed<boolean>(() => {
     if (this.auth.hasPermission('banking.manage_account')) return true;
@@ -885,7 +1008,9 @@ export class BankingDashboardComponent implements OnInit {
   
   protected readonly loading = signal<boolean>(false);
   protected readonly errorMsg = signal<string | null>(null);
+  protected readonly downloadingReport = signal<boolean>(false);
 
+  protected readonly accountHistoryOpen = signal<boolean>(false);
   protected readonly editingAccount = signal<boolean>(false);
   protected readonly savingAccount = signal<boolean>(false);
   protected readonly accountError = signal<string | null>(null);
@@ -910,7 +1035,42 @@ export class BankingDashboardComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    this.loadDashboard();
+    if (this.showDepotSelector()) {
+      this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+        next: (res) => this.depots.set(res.results ?? []),
+        error: () => this.depots.set([]),
+      });
+    }
+
+    this.route.queryParamMap.subscribe((qp) => {
+      const raw = qp.get('depot');
+      const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+      const next = Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+      this.depotId.set(next);
+      if (this.needsDepot()) {
+        this.account.set(null);
+        this.globalSummary.set(null);
+        this.periodSummary.set(null);
+        this.recentTransactions.set([]);
+        this.loading.set(false);
+        this.errorMsg.set(null);
+        return;
+      }
+      this.loadDashboard();
+    });
+  }
+
+  protected onDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    const raw = select.value;
+    const next = raw ? Number.parseInt(raw, 10) : null;
+    const valid = next !== null && Number.isFinite(next) && next > 0 ? next : null;
+    this.depotId.set(valid);
+    void this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { depot: valid, page: null },
+      queryParamsHandling: 'merge',
+    });
   }
 
   protected onPresetChange(event: Event): void {
@@ -959,7 +1119,7 @@ export class BankingDashboardComponent implements OnInit {
         account_number: this.editAccountNumber().trim(),
         extra_info: this.editExtraInfo().trim(),
         is_active: this.editIsActive(),
-      })
+      }, this.depotId())
       .subscribe({
         next: (updated) => {
           this.account.set(updated);
@@ -974,6 +1134,66 @@ export class BankingDashboardComponent implements OnInit {
           );
         },
       });
+  }
+
+  protected downloadReportPdf(): void {
+    if (this.downloadingReport()) return;
+    if (this.needsDepot()) return;
+
+    this.downloadingReport.set(true);
+
+    const query: BankTransactionsQuery = {
+      date_from: this.dateFrom() || undefined,
+      date_to: this.dateTo() || undefined,
+      ordering: '-created_at',
+    };
+
+    // Ouvrir un onglet vide dans le contexte du clic (évite le popup blocker)
+    const reportWindow = window.open('', '_blank');
+    if (reportWindow) {
+      try {
+        reportWindow.document.write(
+          '<!doctype html><html><head><title>Rapport PDF</title></head>' +
+            '<body style="font-family:system-ui,sans-serif;padding:2rem;color:#0a2a66;">' +
+            '<p>Génération du rapport PDF en cours…</p></body></html>',
+        );
+        reportWindow.document.close();
+      } catch {
+        // Ignore : certains navigateurs bloquent document.write cross-origin
+      }
+    }
+
+    this.bankingApi.downloadReportPdf(query, this.depotId()).subscribe({
+      next: (blob) => {
+        this.downloadingReport.set(false);
+        if (!blob || blob.size === 0) {
+          if (reportWindow && !reportWindow.closed) {
+            reportWindow.close();
+          }
+          this.toast.error('Le rapport PDF reçu est vide.');
+          return;
+        }
+
+        const url = URL.createObjectURL(blob);
+        if (reportWindow && !reportWindow.closed) {
+          reportWindow.location.href = url;
+        } else {
+          // Popup bloqué → fallback
+          window.open(url, '_blank', 'noopener,noreferrer');
+        }
+        // Libère l'URL blob après 60s (le temps que le PDF charge)
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      },
+      error: (err: ApiError) => {
+        this.downloadingReport.set(false);
+        if (reportWindow && !reportWindow.closed) {
+          reportWindow.close();
+        }
+        this.toast.error(
+          err?.message || 'Impossible de générer le rapport PDF.',
+        );
+      },
+    });
   }
 
   protected loadDashboard(): void {
@@ -994,29 +1214,35 @@ export class BankingDashboardComponent implements OnInit {
       }
     };
 
+    if (this.needsDepot()) return;
+
     // 1. COMPTE BANCAIRE
-    this.bankingApi.getAccount().subscribe({
+    this.bankingApi.getAccount(this.depotId()).subscribe({
       next: (acc) => {
         this.account.set(acc);
         accountLoaded = true;
         finishIfReady();
       },
       error: (err: ApiError) => {
-        hadError = err?.message || 'Erreur lors du chargement du compte.';
+        hadError = isDepotMissing(err)
+          ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+          : err?.message || 'Erreur lors du chargement du compte.';
         accountLoaded = true;
         finishIfReady();
       },
     });
 
     // 2. SOLDE GLOBAL (SANS FILTRE)
-    this.bankingApi.getSummary().subscribe({
+    this.bankingApi.getSummary({}, this.depotId()).subscribe({
       next: (sum) => {
         this.globalSummary.set(sum);
         globalLoaded = true;
         finishIfReady();
       },
       error: (err: ApiError) => {
-        hadError = err?.message || 'Erreur lors du chargement du solde global.';
+        hadError = isDepotMissing(err)
+          ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+          : err?.message || 'Erreur lors du chargement du solde global.';
         globalLoaded = true;
         finishIfReady();
       },
@@ -1030,7 +1256,7 @@ export class BankingDashboardComponent implements OnInit {
         ordering: '-created_at', 
         page: 1, 
         page_size: 100 
-      })
+      }, this.depotId())
       .subscribe({
         next: (res) => {
           const txs = res.results ?? [];
@@ -1063,10 +1289,16 @@ export class BankingDashboardComponent implements OnInit {
           finishIfReady();
         },
         error: (err: ApiError) => {
-          hadError = err?.message || 'Erreur lors du chargement des mouvements.';
+          hadError = isDepotMissing(err)
+            ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+            : err?.message || 'Erreur lors du chargement des mouvements.';
           listLoaded = true;
           finishIfReady();
         },
       });
   }
 }
+
+
+
+

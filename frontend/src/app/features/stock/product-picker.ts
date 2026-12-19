@@ -224,6 +224,12 @@ export class ProductPickerComponent implements OnInit, OnDestroy {
   readonly placeholder = input<string>('Rechercher un produit par nom, référence ou marque...');
   readonly disabled = input<boolean>(false);
   readonly selected = input<StockLevelItem | null>(null);
+  /**
+   * Multi-depot : passe au backend via ?depot=<id>.
+   *  - ADMIN : fourni par le parent (extrait de ?depot= de l'URL de l'ecran)
+   *  - EMPLOYEE : undefined -> le backend force user.depot
+   */
+  readonly depotId = input<number | null | undefined>(undefined);
 
   readonly selectedChange = output<StockLevelItem | null>();
 
@@ -261,11 +267,14 @@ export class ProductPickerComponent implements OnInit, OnDestroy {
         debounceTime(300),
         switchMap((term) => {
           this.searching.set(true);
-          return this.stockApi.listLevels({
-            search: term,
-            is_active: 'true',
-            page_size: 20,
-          });
+          return this.stockApi.listLevels(
+            {
+              search: term,
+              is_active: 'true',
+              page_size: 20,
+            },
+            this.depotId(),
+          );
         }),
       )
       .subscribe({

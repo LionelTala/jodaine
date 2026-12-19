@@ -65,5 +65,7 @@ export interface ProcurementOrderLinePayload {
 }
 
 export interface ProcurementOrderPdfPayload {
+  depot_id?: number;
   lines: ProcurementOrderLinePayload[];
 }
+

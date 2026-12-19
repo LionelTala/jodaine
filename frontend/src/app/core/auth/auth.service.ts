@@ -15,6 +15,7 @@ import {
 
 import { toApiError } from '../models/api-error.model';
 import { ApiService } from '../services/api.service';
+import { DepotRef } from '../depots/depot.model';
 import { ToastService } from '../toast/toast';
 
 export type UserRole = 'SUPER_ADMIN' | 'ADMIN' | 'EMPLOYEE';
@@ -34,6 +35,7 @@ export interface UserOut {
   last_name: string;
   role: UserRole;
   permissions: string[];
+  depot: DepotRef | null;
 }
 
 export interface LoginPayload {
@@ -297,6 +299,11 @@ export class AuthService {
     const current = this._user();
     if (!current || this._status() !== 'authenticated') {
       return false;
+    }
+    // Règle métier : un ADMIN ou SUPER_ADMIN est considéré comme ayant
+    // TOUTES les permissions, même si le code n'est pas dans user.permissions.
+    if (current.role === 'ADMIN' || current.role === 'SUPER_ADMIN') {
+      return true;
     }
     return Array.isArray(current.permissions) && current.permissions.includes(code);
   }

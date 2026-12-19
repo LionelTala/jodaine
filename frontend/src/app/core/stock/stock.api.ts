@@ -1,7 +1,9 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 
-import { Paginated } from '../catalog/catalog.api';
+import { AuthService } from '../auth/auth.service';
+import { Paginated, isDepotMissing } from '../catalog/catalog.api';
+import { ApiError } from '../models/api-error.model';
 import { ApiService } from '../services/api.service';
 
 type StockQueryParams = Record<string, string | number | boolean>;
@@ -91,6 +93,7 @@ export interface StockMovementProductRef {
 export interface StockMovementQuantity {
   packs: number;
   loose_bottles: number;
+  total_bottles: number;
   label: string;
 }
 
@@ -128,6 +131,7 @@ export interface CreateReceiptPayload {
   product: number | string;
   packs: number;
   reason?: string;
+  depot_id?: number;
 }
 
 export interface CreateIssuePayload {
@@ -136,12 +140,14 @@ export interface CreateIssuePayload {
   packs: number;
   bottles: number;
   reason: string;
+  depot_id?: number;
 }
 
 export interface CreateOpeningPayload {
   product: number | string;
   packs: number;
   bottles: number;
+  depot_id?: number;
 }
 
 export interface CreateAdjustmentPayload {
@@ -150,6 +156,7 @@ export interface CreateAdjustmentPayload {
   packs: number;
   bottles: number;
   reason: string;
+  depot_id?: number;
 }
 
 export interface ReverseMovementPayload {
@@ -165,63 +172,165 @@ export interface StockMovementsQuery {
   page_size?: number;
 }
 
+/**
+ * Service stock de base — multi-depot.
+ *
+ * Convention : les methodes gardent leurs arguments existants et ajoutent
+ * `depotId?: number | null` en DERNIER argument (optionnel).
+ *  - Si depotId defini : ?depot=<id> sur GET, depot_id dans le body POST/PUT (ADMIN uniquement)
+ *  - Si depotId null/undefined (EMPLOYEE ou ADMIN sans ?depot=) : rien n'est ajoute
+ *    (le backend force user.depot pour EMPLOYEE ; pour ADMIN sans ?depot=, le backend
+ *     renvoie 400 errors.depot -> a gerer via isDepotMissing)
+ */
 @Injectable({ providedIn: 'root' })
 export class StockApiService {
   private readonly api = inject(ApiService);
+  private readonly auth = inject(AuthService);
 
-  getSummary(): Observable<StockSummaryResponse> {
-    return this.api.get<StockSummaryResponse>('stock/summary/');
+  private normalizeDepotId(depotId: number | null | undefined): number | null {
+    if (depotId === null || depotId === undefined) return null;
+    const n = typeof depotId === 'number' ? depotId : Number(depotId);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : null;
   }
 
-  listLevels(query: StockLevelsQuery = {}): Observable<Paginated<StockLevelItem>> {
+  private isAdminOrSuperAdmin(): boolean {
+    return this.auth.hasRole('ADMIN', 'SUPER_ADMIN');
+  }
+
+  private withDepotParam(
+    depotId: number | null | undefined,
+    extra?: StockQueryParams,
+  ): StockQueryParams {
     const params: StockQueryParams = {};
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null) {
+      params['depot'] = d;
+    }
+    if (extra) {
+      for (const [key, val] of Object.entries(extra)) {
+        if (val !== undefined && val !== null && val !== '') {
+          params[key] = val;
+        }
+      }
+    }
+    return params;
+  }
+
+  private withDepotId<T extends object>(
+    depotId: number | null | undefined,
+    body: T,
+  ): T {
+    const d = this.normalizeDepotId(depotId);
+    if (d !== null && this.isAdminOrSuperAdmin()) {
+      return { ...body, depot_id: d };
+    }
+    return body;
+  }
+
+  // --- GET ---
+
+  getSummary(depotId?: number | null): Observable<StockSummaryResponse> {
+    const params = this.withDepotParam(depotId);
+    return this.api.get<StockSummaryResponse>('stock/summary/', params);
+  }
+
+  listLevels(
+    query: StockLevelsQuery = {},
+    depotId?: number | null,
+  ): Observable<Paginated<StockLevelItem>> {
+    const extra: StockQueryParams = {};
     const search = query.search?.trim();
-    if (search) params['search'] = search;
-    if (query.category !== undefined && query.category !== '') params['category'] = query.category;
-    if (query.brand !== undefined && query.brand !== '') params['brand'] = query.brand;
-    if (query.state) params['state'] = query.state;
+    if (search) extra['search'] = search;
+    if (query.category !== undefined && query.category !== '') extra['category'] = query.category;
+    if (query.brand !== undefined && query.brand !== '') extra['brand'] = query.brand;
+    if (query.state) extra['state'] = query.state;
 
     const activeMode = query.is_active ?? 'true';
     if (activeMode !== 'all') {
-      params['is_active'] = activeMode === 'false' ? false : true;
+      extra['is_active'] = activeMode === 'false' ? false : true;
     }
 
-    if (query.page !== undefined) params['page'] = query.page;
-    if (query.page_size !== undefined) params['page_size'] = query.page_size;
+    if (query.page !== undefined) extra['page'] = query.page;
+    if (query.page_size !== undefined) extra['page_size'] = query.page_size;
 
+    const params = this.withDepotParam(depotId, extra);
     return this.api.get<Paginated<StockLevelItem>>('stock/levels/', params);
   }
 
-  listAlerts(query: StockAlertsQuery = {}): Observable<Paginated<StockLevelItem>> {
-    const params: StockQueryParams = {};
-    if (query.page !== undefined) params['page'] = query.page;
-    if (query.page_size !== undefined) params['page_size'] = query.page_size;
+  listAlerts(
+    query: StockAlertsQuery = {},
+    depotId?: number | null,
+  ): Observable<Paginated<StockLevelItem>> {
+    const extra: StockQueryParams = {};
+    if (query.page !== undefined) extra['page'] = query.page;
+    if (query.page_size !== undefined) extra['page_size'] = query.page_size;
+    const params = this.withDepotParam(depotId, extra);
     return this.api.get<Paginated<StockLevelItem>>('stock/alerts/', params);
   }
+
+  listMovements(
+    query: StockMovementsQuery = {},
+    depotId?: number | null,
+  ): Observable<Paginated<StockMovementItem>> {
+    const extra: StockQueryParams = {};
+    if (query.product !== undefined && query.product !== '') {
+      extra['product'] = query.product;
+    }
+    if (query.kind) extra['kind'] = query.kind;
+    if (query.date_from?.trim()) extra['date_from'] = query.date_from.trim();
+    if (query.date_to?.trim()) extra['date_to'] = query.date_to.trim();
+    if (query.page !== undefined) extra['page'] = query.page;
+    if (query.page_size !== undefined) extra['page_size'] = query.page_size;
+    const params = this.withDepotParam(depotId, extra);
+    return this.api.get<Paginated<StockMovementItem>>('stock/movements/', params);
+  }
+
+  // --- PUT / POST ---
 
   setThreshold(
     productId: number | string,
     thresholdPacks: number | null,
+    depotId?: number | null,
   ): Observable<StockLevelItem> {
-    return this.api.put<StockLevelItem>(`stock/levels/${productId}/threshold/`, {
-      threshold_packs: thresholdPacks,
-    });
+    const params = this.withDepotParam(depotId);
+    const body = this.withDepotId(depotId, { threshold_packs: thresholdPacks });
+    // PUT sur un endpoint qui accepte ?depot= en query ET depot_id en body (ADMIN)
+    return this.api.put<StockLevelItem>(
+      `stock/levels/${productId}/threshold/?${this.qs(params)}`,
+      body,
+    );
   }
 
-  createReceipt(payload: CreateReceiptPayload): Observable<StockMovementItem> {
-    return this.api.post<StockMovementItem>('stock/receipts/', payload);
+  createReceipt(
+    payload: CreateReceiptPayload,
+    depotId?: number | null,
+  ): Observable<StockMovementItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.post<StockMovementItem>('stock/receipts/', body);
   }
 
-  createIssue(payload: CreateIssuePayload): Observable<StockMovementItem> {
-    return this.api.post<StockMovementItem>('stock/issues/', payload);
+  createIssue(
+    payload: CreateIssuePayload,
+    depotId?: number | null,
+  ): Observable<StockMovementItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.post<StockMovementItem>('stock/issues/', body);
   }
 
-  createOpening(payload: CreateOpeningPayload): Observable<StockMovementItem> {
-    return this.api.post<StockMovementItem>('stock/opening/', payload);
+  createOpening(
+    payload: CreateOpeningPayload,
+    depotId?: number | null,
+  ): Observable<StockMovementItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.post<StockMovementItem>('stock/opening/', body);
   }
 
-  createAdjustment(payload: CreateAdjustmentPayload): Observable<StockMovementItem> {
-    return this.api.post<StockMovementItem>('stock/adjustments/', payload);
+  createAdjustment(
+    payload: CreateAdjustmentPayload,
+    depotId?: number | null,
+  ): Observable<StockMovementItem> {
+    const body = this.withDepotId(depotId, payload);
+    return this.api.post<StockMovementItem>('stock/adjustments/', body);
   }
 
   reverseMovement(
@@ -231,26 +340,16 @@ export class StockApiService {
     return this.api.post<StockMovementItem>(`stock/movements/${movementId}/reverse/`, payload);
   }
 
-  listMovements(query: StockMovementsQuery = {}): Observable<Paginated<StockMovementItem>> {
-    const params: StockQueryParams = {};
-    if (query.product !== undefined && query.product !== '') {
-      params['product'] = query.product;
+  // --- Helper query string ---
+  private qs(params: StockQueryParams): string {
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null || v === '') continue;
+      parts.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
     }
-    if (query.kind) {
-      params['kind'] = query.kind;
-    }
-    if (query.date_from?.trim()) {
-      params['date_from'] = query.date_from.trim();
-    }
-    if (query.date_to?.trim()) {
-      params['date_to'] = query.date_to.trim();
-    }
-    if (query.page !== undefined) {
-      params['page'] = query.page;
-    }
-    if (query.page_size !== undefined) {
-      params['page_size'] = query.page_size;
-    }
-    return this.api.get<Paginated<StockMovementItem>>('stock/movements/', params);
+    return parts.join('&');
   }
 }
+
+// Re-export pour usage pratique dans les composants stock.
+export { isDepotMissing };

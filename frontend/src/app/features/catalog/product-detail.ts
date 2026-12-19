@@ -1,15 +1,17 @@
 import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, takeUntil } from 'rxjs';
 
 import { AuthService } from '../../core/auth/auth.service';
 import {
-  CatalogApiService,
+  CatalogService,
   PackagingType,
-  PriceHistoryEntry,
+  PriceVersion,
   ProductDetail,
-  ProductPriceChange,
+  isDepotMissing,
 } from '../../core/catalog/catalog.api';
+import { Depot } from '../../core/models/depot.model';
+import { DepotService } from '../../core/services/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -25,9 +27,25 @@ import { PageHeaderComponent } from '../../shared/page-header';
         subtitle="Détails du produit, conditionnement et historique des tarifs."
       >
         <div actions class="header-actions">
-          <a routerLink="/catalogue/produits" class="btn-secondary">Retour à la liste</a>
+          @if (!showDepotSelector() && auth.user()?.depot; as empDepot) {
+            <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+          } @else if (showDepotSelector() && product()?.depot; as prodDepot) {
+            <span class="depot-badge" title="Dépôt du produit">
+              {{ prodDepot.code }} — {{ prodDepot.name }}
+            </span>
+          }
+
+          <a
+            [routerLink]="['/catalogue/produits']"
+            class="btn-secondary"
+          >
+            Retour à la liste
+          </a>
           @if (canManage() && product(); as p) {
-            <a [routerLink]="['/catalogue/produits', p.id, 'modifier']" class="btn-secondary">
+            <a
+              [routerLink]="['/catalogue/produits', p.id, 'modifier']"
+              class="btn-secondary"
+            >
               Modifier
             </a>
             @if (p.is_active) {
@@ -50,9 +68,9 @@ import { PageHeaderComponent } from '../../shared/page-header';
               </button>
             }
           }
-          <a href="#historique-prix" class="btn-accent">
+          <button type="button" class="btn-accent" (click)="scrollToHistory()">
             Consulter l'historique des prix
-          </a>
+          </button>
         </div>
       </app-page-header>
 
@@ -129,6 +147,12 @@ import { PageHeaderComponent } from '../../shared/page-header';
               <dt>Prix de la bouteille</dt>
               <dd>{{ formatPrice(p.sale_price_unit) }}</dd>
             </div>
+            @if (p.depot) {
+              <div class="spec-item">
+                <dt>Dépôt</dt>
+                <dd>{{ p.depot.code }} — {{ p.depot.name }}</dd>
+              </div>
+            }
             <div class="spec-item">
               <dt>Date de création</dt>
               <dd>{{ formatDate(p.created_at) }}</dd>
@@ -138,6 +162,21 @@ import { PageHeaderComponent } from '../../shared/page-header';
               <dd>{{ formatDate(p.updated_at) }}</dd>
             </div>
           </dl>
+
+          @if (p.formats && p.formats.length > 0) {
+            <div class="formats-block">
+              <h3 class="formats-title">Formats de vente</h3>
+              <ul class="formats-list">
+                @for (fmt of p.formats; track fmt.code) {
+                  <li class="format-item">
+                    <span class="format-label">{{ fmt.label }}</span>
+                    <span class="format-bottles">{{ fmt.bottles }} bouteille(s)</span>
+                    <span class="format-price">{{ formatPrice(fmt.sale_price) }}</span>
+                  </li>
+                }
+              </ul>
+            </div>
+          }
         </section>
 
         <section id="historique-prix" class="detail-card" aria-labelledby="sec-history">
@@ -154,7 +193,9 @@ import { PageHeaderComponent } from '../../shared/page-header';
               @for (entry of sortedHistory(); track entry.id) {
                 <article class="history-item">
                   <div class="history-item__top">
-                    <span class="history-date">{{ formatDate(entry.changed_at) }}</span>
+                    <span class="history-date">
+                      Effective le {{ formatDate(entry.effective_from) }}
+                    </span>
                     <span class="history-user">
                       Par : <strong>{{ resolveChangedBy(entry) }}</strong>
                     </span>
@@ -163,67 +204,40 @@ import { PageHeaderComponent } from '../../shared/page-header';
                   <dl class="history-grid">
                     @if (canManage()) {
                       <div>
-                        <dt>Prix d'achat (précédent / nouveau)</dt>
-                        <dd>
-                          {{ formatPrice(entry.purchase_price_pack_old) }} →
-                          <strong>{{ formatPrice(entry.purchase_price_pack_new) }}</strong>
-                        </dd>
+                        <dt>Prix d'achat du conditionnement</dt>
+                        <dd>{{ formatPrice(entry.purchase_price_pack) }}</dd>
                       </div>
                     }
                     <div>
-                      <dt>Prix de vente principal (précédent / nouveau)</dt>
-                      <dd>
-                        {{ formatPrice(entry.sale_price_pack_old) }} →
-                        <strong class="price-strong">{{ formatPrice(entry.sale_price_pack_new) }}</strong>
-                      </dd>
+                      <dt>Prix de vente principal</dt>
+                      <dd class="price-strong">{{ formatPrice(entry.sale_price_pack) }}</dd>
                     </div>
-                    @if (isCrate(p.packaging_type) && (entry.sale_price_half_pack_old != null || entry.sale_price_half_pack_new != null)) {
+                    @if (entry.sale_price_half_pack !== null && entry.sale_price_half_pack !== undefined) {
                       <div>
-                        <dt>Demi-casier (précédent / nouveau)</dt>
-                        <dd>
-                          {{ formatPrice(entry.sale_price_half_pack_old) }} →
-                          <strong>{{ formatPrice(entry.sale_price_half_pack_new) }}</strong>
-                        </dd>
+                        <dt>Prix du demi-casier</dt>
+                        <dd>{{ formatPrice(entry.sale_price_half_pack) }}</dd>
                       </div>
                     }
                     <div>
-                      <dt>Bouteille (précédent / nouveau)</dt>
-                      <dd>
-                        {{ formatPrice(entry.sale_price_unit_old) }} →
-                        <strong>{{ formatPrice(entry.sale_price_unit_new) }}</strong>
-                      </dd>
+                      <dt>Prix de la bouteille</dt>
+                      <dd>{{ formatPrice(entry.sale_price_unit) }}</dd>
                     </div>
                     <div>
-                      <dt>Bouteilles par conditionnement (précédent / nouveau)</dt>
-                      <dd>
-                        {{ entry.units_per_pack_old ?? '—' }} →
-                        <strong>{{ entry.units_per_pack_new ?? '—' }}</strong>
-                      </dd>
+                      <dt>Bouteilles par conditionnement</dt>
+                      <dd>{{ entry.units_per_pack }}</dd>
                     </div>
-                    <div>
-                      <dt>Sous-catégorie (ancienne / nouvelle)</dt>
-                      <dd>
-                        {{ entry.subcategory_old || '—' }} →
-                        <strong>{{ entry.subcategory_new || '—' }}</strong>
-                      </dd>
-                    </div>
+                    @if (entry.subcategory) {
+                      <div>
+                        <dt>Sous-catégorie</dt>
+                        <dd>{{ entry.subcategory.name }}</dd>
+                      </div>
+                    }
                   </dl>
 
-                  @if (entry.change_note) {
+                  @if (entry.note) {
                     <p class="history-note">
-                      <strong>Note :</strong> {{ entry.change_note }}
+                      <strong>Note :</strong> {{ entry.note }}
                     </p>
-                  }
-
-                  @if (formatServerChanges(entry.changes).length > 0) {
-                    <div class="history-changes">
-                      <span class="changes-label">Détails enregistrés :</span>
-                      <ul class="changes-list">
-                        @for (line of formatServerChanges(entry.changes); track line) {
-                          <li>{{ line }}</li>
-                        }
-                      </ul>
-                    </div>
                   }
                 </article>
               }
@@ -271,9 +285,46 @@ import { PageHeaderComponent } from '../../shared/page-header';
 
     .header-actions {
       display: flex;
-      align-items: center;
+      align-items: flex-end;
       gap: 0.55rem;
       flex-wrap: wrap;
+    }
+
+    .depot-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 13rem;
+    }
+
+    .depot-label {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--jd-muted, #5b6b82);
+    }
+
+    .depot-select {
+      border: 1px solid var(--jd-border, #e3e8f0);
+      border-radius: 8px;
+      background: #ffffff;
+      color: var(--jd-text, #1f2a44);
+      padding: 0.45rem 0.65rem;
+      font-size: 0.86rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+
+    .depot-badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.42rem 0.65rem;
+      border-radius: 8px;
+      background: var(--jd-bg, #f4f7fc);
+      border: 1px solid var(--jd-border, #e3e8f0);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--jd-navy, #0a2a66);
+      white-space: nowrap;
     }
 
     .detail-card {
@@ -381,6 +432,54 @@ import { PageHeaderComponent } from '../../shared/page-header';
       color: var(--jd-navy);
     }
 
+    .formats-block {
+      margin-top: 1.25rem;
+      border-top: 1px dashed var(--jd-border);
+      padding-top: 1rem;
+    }
+
+    .formats-title {
+      margin: 0 0 0.6rem;
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--jd-navy);
+    }
+
+    .formats-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    .format-item {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      background: #f8fafd;
+      border: 1px solid var(--jd-border);
+      border-radius: 8px;
+      padding: 0.45rem 0.7rem;
+      font-size: 0.85rem;
+    }
+
+    .format-label {
+      font-weight: 600;
+      color: var(--jd-text);
+    }
+
+    .format-bottles {
+      color: var(--jd-muted);
+    }
+
+    .format-price {
+      font-weight: 700;
+      color: var(--jd-navy);
+      white-space: nowrap;
+    }
+
     .history-list {
       display: flex;
       flex-direction: column;
@@ -446,22 +545,6 @@ import { PageHeaderComponent } from '../../shared/page-header';
       border-radius: 8px;
     }
 
-    .history-changes {
-      margin-top: 0.6rem;
-      font-size: 0.82rem;
-      color: var(--jd-muted);
-    }
-
-    .changes-label {
-      font-weight: 600;
-      color: var(--jd-text);
-    }
-
-    .changes-list {
-      margin: 0.25rem 0 0;
-      padding-left: 1.15rem;
-    }
-
     .muted-text {
       color: var(--jd-muted);
       margin: 0;
@@ -479,6 +562,17 @@ import { PageHeaderComponent } from '../../shared/page-header';
       padding: 2rem 1.5rem;
       text-align: center;
       color: var(--jd-muted);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .state-title {
+      margin: 0;
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--jd-navy);
     }
 
     .state-card--error {
@@ -564,18 +658,28 @@ import { PageHeaderComponent } from '../../shared/page-header';
   `],
 })
 export class ProductDetailComponent implements OnInit, OnDestroy {
-  private readonly catalogApi = inject(CatalogApiService);
-  private readonly auth = inject(AuthService);
+  private readonly catalogApi = inject(CatalogService);
+  protected readonly auth = inject(AuthService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
 
   private readonly destroy$ = new Subject<void>();
 
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
 
+  protected readonly showDepotSelector = computed(() => {
+    const u = this.auth.user();
+    return Boolean(u && (u.role === 'ADMIN' || u.role === 'SUPER_ADMIN'));
+  });
+
+  protected readonly depotId = signal<number | null>(null);
+  protected readonly depots = signal<Depot[]>([]);
+
   protected readonly productId = signal<string | null>(null);
   protected readonly product = signal<ProductDetail | null>(null);
-  protected readonly history = signal<PriceHistoryEntry[]>([]);
+  protected readonly history = signal<PriceVersion[]>([]);
 
   protected readonly loading = signal<boolean>(true);
   protected readonly loadError = signal<string | null>(null);
@@ -585,34 +689,45 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   protected readonly deactivateModalOpen = signal<boolean>(false);
   protected readonly toggling = signal<boolean>(false);
 
-  protected readonly sortedHistory = computed<PriceHistoryEntry[]>(() => {
+  protected readonly sortedHistory = computed<PriceVersion[]>(() => {
     const items = [...this.history()];
     items.sort((a, b) => {
-      const ta = Date.parse(a.changed_at ?? '') || 0;
-      const tb = Date.parse(b.changed_at ?? '') || 0;
+      const ta = Date.parse(a.effective_from ?? '') || 0;
+      const tb = Date.parse(b.effective_from ?? '') || 0;
       return tb - ta;
     });
     return items;
   });
 
   ngOnInit(): void {
+
     const id = this.route.snapshot.paramMap.get('id');
     this.productId.set(id);
-    if (!id) {
-      this.loading.set(false);
-      this.historyLoading.set(false);
-      this.loadError.set('Identifiant de produit manquant.');
-      return;
-    }
 
-    this.loadProduct(id);
-    this.loadPriceHistory(id);
+    // Source de verite : ?depot= dans l'URL.
+    this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
+      const qDepotRaw = params.get('depot');
+      const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
+      const nextDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+      this.depotId.set(nextDepotId);
+
+      if (!id) {
+        this.loading.set(false);
+        this.historyLoading.set(false);
+        this.loadError.set('Identifiant de produit manquant.');
+        return;
+      }
+
+      this.loadProduct(id);
+      this.loadPriceHistory(id);
+    });
   }
 
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
   }
+
 
   protected isCrate(packagingType: PackagingType): boolean {
     return packagingType === 'CRATE';
@@ -628,9 +743,7 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   }
 
   protected resolveBrandName(p: ProductDetail): string {
-    if (p.brand_name) {
-      return p.brand_name;
-    }
+    if (p.brand_name) return p.brand_name;
     if (typeof p.brand === 'object' && p.brand !== null && 'name' in p.brand) {
       return p.brand.name;
     }
@@ -638,9 +751,7 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   }
 
   protected resolveCategoryName(p: ProductDetail): string {
-    if (p.category_name) {
-      return p.category_name;
-    }
+    if (p.category_name) return p.category_name;
     if (typeof p.category === 'object' && p.category !== null && 'name' in p.category) {
       return p.category.name;
     }
@@ -648,9 +759,7 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   }
 
   protected resolveSubcategoryName(p: ProductDetail): string {
-    if (p.subcategory_name) {
-      return p.subcategory_name;
-    }
+    if (p.subcategory_name) return p.subcategory_name;
     if (
       typeof p.subcategory === 'object' &&
       p.subcategory !== null &&
@@ -662,9 +771,7 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   }
 
   protected resolvePackagingLabel(p: ProductDetail): string {
-    if (p.pack_label) {
-      return p.pack_label;
-    }
+    if (p.pack_label) return p.pack_label;
     return p.packaging_type === 'CRATE' ? 'Casier' : 'Carton';
   }
 
@@ -676,37 +783,24 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   }
 
   protected formatPrice(value: number | string | null | undefined): string {
-    if (value === null || value === undefined || value === '') {
-      return '—';
-    }
+    if (value === null || value === undefined || value === '') return '—';
     const num = typeof value === 'number' ? value : Number(value);
-    if (Number.isNaN(num)) {
-      return String(value);
-    }
+    if (Number.isNaN(num)) return String(value);
     return `${new Intl.NumberFormat('fr-FR').format(num)} FCFA`;
   }
 
   protected formatDate(value: string | null | undefined): string {
-    if (!value) {
-      return '—';
-    }
+    if (!value) return '—';
     const parsed = new Date(value);
-    if (Number.isNaN(parsed.getTime())) {
-      return value;
-    }
+    if (Number.isNaN(parsed.getTime())) return value;
     return new Intl.DateTimeFormat('fr-FR', {
       dateStyle: 'medium',
       timeStyle: 'short',
     }).format(parsed);
   }
 
-  protected resolveChangedBy(entry: PriceHistoryEntry): string {
-    if (!entry.changed_by) {
-      return 'Système';
-    }
-    if (typeof entry.changed_by === 'string') {
-      return entry.changed_by;
-    }
+  protected resolveChangedBy(entry: PriceVersion): string {
+    if (!entry.changed_by) return 'Système';
     return (
       entry.changed_by.display_name ||
       entry.changed_by.username ||
@@ -714,56 +808,22 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     );
   }
 
-  protected formatServerChanges(
-    changes: Record<string, unknown> | ProductPriceChange[] | null | undefined,
-  ): string[] {
-    if (!changes) {
-      return [];
-    }
-    const allowPurchase = this.canManage();
-    if (Array.isArray(changes)) {
-      return changes
-        .filter((c) => allowPurchase || !String(c.field ?? '').includes('purchase_price'))
-        .map((c) => {
-          const label = c.label || c.field || 'Champ';
-          return `${label} : ${c.old_value ?? '—'} → ${c.new_value ?? '—'}`;
-        });
-    }
-    return Object.entries(changes)
-      .filter(([key]) => allowPurchase || !key.includes('purchase_price'))
-      .map(([key, val]) => {
-        if (val && typeof val === 'object' && ('old' in val || 'new' in val || 'from' in val || 'to' in val)) {
-          const obj = val as Record<string, unknown>;
-          const oldVal = obj['old'] ?? obj['from'] ?? '—';
-          const newVal = obj['new'] ?? obj['to'] ?? '—';
-          return `${key} : ${String(oldVal)} → ${String(newVal)}`;
-        }
-        return `${key} : ${String(val ?? '—')}`;
-      });
-  }
-
   protected openDeactivateModal(): void {
-    if (!this.canManage()) {
-      return;
-    }
+    if (!this.canManage()) return;
     this.deactivateModalOpen.set(true);
   }
 
   protected closeDeactivateModal(): void {
-    if (this.toggling()) {
-      return;
-    }
+    if (this.toggling()) return;
     this.deactivateModalOpen.set(false);
   }
 
   protected confirmDeactivate(): void {
     const current = this.product();
-    if (!current || !this.canManage() || this.toggling()) {
-      return;
-    }
+    if (!current || !this.canManage() || this.toggling()) return;
     this.toggling.set(true);
     this.catalogApi
-      .updateProduct(current.id, { is_active: false })
+      .updateProduct(current.id, { is_active: false }, null)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (updated) => {
@@ -782,19 +842,16 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
 
   protected activateProduct(): void {
     const current = this.product();
-    if (!current || !this.canManage() || this.toggling()) {
-      return;
-    }
+    if (!current || !this.canManage() || this.toggling()) return;
     this.toggling.set(true);
     this.catalogApi
-      .updateProduct(current.id, { is_active: true })
+      .updateProduct(current.id, { is_active: true }, null)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (updated) => {
           this.toggling.set(false);
           this.product.set({ ...current, ...updated, is_active: true });
           this.toast.success('Produit activé.');
-          this.loadPriceHistory(String(current.id));
         },
         error: () => {
           this.toggling.set(false);
@@ -802,21 +859,33 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
       });
   }
 
+  protected scrollToHistory(): void {
+    const el = document.getElementById('historique-prix');
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }
+
   private loadProduct(id: string): void {
     this.loading.set(true);
     this.loadError.set(null);
+
     this.catalogApi
-      .getProduct(id)
+      .getProduct(id, null)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
-        next: (res) => {
-          this.product.set(res);
+        next: (prod) => {
+          this.product.set(prod);
           this.loading.set(false);
         },
         error: (err: ApiError) => {
           this.product.set(null);
           this.loading.set(false);
-          this.loadError.set(err.message || 'Impossible de charger la fiche produit.');
+          this.loadError.set(
+            isDepotMissing(err)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err.message || 'Impossible de charger la fiche produit.',
+          );
         },
       });
   }
@@ -824,18 +893,23 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   private loadPriceHistory(id: string): void {
     this.historyLoading.set(true);
     this.historyError.set(null);
+
     this.catalogApi
-      .getProductPriceHistory(id)
+      .getProductPriceHistory(id, null)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (entries) => {
-          this.history.set(Array.isArray(entries) ? entries : []);
+          this.history.set(entries ?? []);
           this.historyLoading.set(false);
         },
         error: (err: ApiError) => {
           this.history.set([]);
           this.historyLoading.set(false);
-          this.historyError.set(err.message || "Impossible de charger l'historique des prix.");
+          this.historyError.set(
+            isDepotMissing(err)
+              ? 'Veuillez sélectionner un dépôt pour afficher les données.'
+              : err.message || "Impossible de charger l'historique des prix.",
+          );
         },
       });
   }

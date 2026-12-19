@@ -25,6 +25,7 @@ export interface OrderPdfLinePayload {
 }
 
 export interface GenerateOrderPdfPayload {
+  depot_id?: number;
   lines: OrderPdfLinePayload[];
 }
 
@@ -78,3 +79,4 @@ export class ProcurementService {
     return `${cleanBase}/${cleanPath}`;
   }
 }
+

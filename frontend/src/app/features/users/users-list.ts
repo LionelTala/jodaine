@@ -8,6 +8,8 @@ import {
   formatUserRoleLabel,
   getUserInitials,
 } from '../../core/auth/auth.service';
+import { Depot } from '../../core/depots/depot.model';
+import { DepotService } from '../../core/depots/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { UserDetailModalComponent } from './user-detail-modal';
@@ -66,6 +68,37 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
         </div>
       </section>
 
+      @if (assignTargetUser(); as target) {
+        <div class="assign-banner" role="region" aria-label="Assignation de dépôt">
+          <div class="assign-banner__info">
+            <strong>Assigner un dépôt</strong> à <span>{{ formatName(target) }}</span> ({{ '@' + target.username }})
+          </div>
+          <div class="assign-banner__controls">
+            <select
+              aria-label="Choisir un dépôt"
+              [value]="selectedAssignDepotId() ?? ''"
+              (change)="onAssignDepotChange($event)"
+            >
+              <option value="">Aucun dépôt</option>
+              @for (d of availableDepots(); track d.id) {
+                <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+              }
+            </select>
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="assigningUserId() === target.id"
+              (click)="confirmAssignDepot(target)"
+            >
+              {{ assigningUserId() === target.id ? 'Enregistrement…' : 'Valider' }}
+            </button>
+            <button type="button" class="btn-secondary" (click)="cancelAssignDepot()">
+              Annuler
+            </button>
+          </div>
+        </div>
+      }
+
       @if (pendingToggleUser(); as target) {
         <div class="confirm-banner" role="region" aria-label="Confirmation d'action">
           <p>
@@ -101,6 +134,7 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
                 <th>Utilisateur</th>
                 <th>E-mail</th>
                 <th>Type de compte</th>
+                <th>Dépôt</th>
                 <th>Statut</th>
                 <th>Dernière connexion</th>
                 <th class="col-actions">Actions</th>
@@ -124,6 +158,7 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
                       {{ formatRole(u.role) }}
                     </span>
                   </td>
+                  <td>{{ formatDepotLabel(u) }}</td>
                   <td>
                     <span
                       class="status-badge"
@@ -139,6 +174,11 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
                       <button type="button" class="action-btn" (click)="openDetail(u.id)">
                         Voir
                       </button>
+                      @if (u.role === 'EMPLOYEE') {
+                        <button type="button" class="action-btn" (click)="openAssignDepot(u)">
+                          Assigner un dépôt
+                        </button>
+                      }
                       @if (u.can.edit) {
                         <a [routerLink]="['/utilisateurs', u.id, 'modifier']" class="action-link">
                           Modifier
@@ -190,6 +230,7 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
                     {{ formatRole(u.role) }}
                   </strong>
                 </span>
+                <span>Dépôt : {{ formatDepotLabel(u) }}</span>
                 <span>E-mail : {{ u.email || '—' }}</span>
                 <span>Dernière connexion : {{ formatLastLogin(u.last_login) }}</span>
               </div>
@@ -198,6 +239,11 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
                 <button type="button" class="action-btn" (click)="openDetail(u.id)">
                   Voir
                 </button>
+                @if (u.role === 'EMPLOYEE') {
+                  <button type="button" class="action-btn" (click)="openAssignDepot(u)">
+                    Assigner un dépôt
+                  </button>
+                }
                 @if (u.can.edit) {
                   <a [routerLink]="['/utilisateurs', u.id, 'modifier']" class="action-link">
                     Modifier
@@ -287,13 +333,6 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       border-radius: 0.65rem;
     }
 
-    .btn-create:hover,
-    .btn-create:focus-visible {
-      background: var(--jd-navy);
-      outline: 2px solid var(--jd-orange);
-      outline-offset: 2px;
-    }
-
     .btn-create svg {
       width: 1rem;
       height: 1rem;
@@ -328,13 +367,6 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       font-family: inherit;
     }
 
-    .filter-search input:focus {
-      outline: none;
-      background: var(--jd-card);
-      border-color: var(--jd-blue-light);
-      box-shadow: 0 0 0 3px rgba(47, 128, 237, 0.15);
-    }
-
     .filter-selects {
       display: flex;
       flex-wrap: wrap;
@@ -366,6 +398,35 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       overflow: hidden;
       clip: rect(0 0 0 0);
       white-space: nowrap;
+    }
+
+    .assign-banner {
+      background: var(--jd-card);
+      border: 1px solid var(--jd-blue-light);
+      border-left: 4px solid var(--jd-blue);
+      border-radius: 12px;
+      padding: 0.9rem 1.15rem;
+      margin-bottom: 1.15rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .assign-banner__controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+    }
+
+    .assign-banner__controls select {
+      border: 1px solid var(--jd-border);
+      border-radius: 0.5rem;
+      padding: 0.45rem 0.7rem;
+      font-size: 0.85rem;
+      font-family: inherit;
     }
 
     .confirm-banner {
@@ -472,14 +533,6 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       vertical-align: middle;
     }
 
-    .users-table tbody tr:hover {
-      background: #f9fbff;
-    }
-
-    .users-table tbody tr:last-child td {
-      border-bottom: 0;
-    }
-
     .user-cell {
       display: flex;
       align-items: center;
@@ -578,15 +631,6 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       cursor: pointer;
     }
 
-    .action-btn:hover,
-    .action-link:hover,
-    .action-btn:focus-visible,
-    .action-link:focus-visible {
-      background: var(--jd-bg);
-      border-color: var(--jd-blue-light);
-      outline: none;
-    }
-
     .action-btn--warn {
       color: var(--jd-danger);
     }
@@ -602,7 +646,6 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
       border: 1px solid var(--jd-border);
       border-radius: 14px;
       padding: 1rem;
-      box-shadow: 0 6px 18px -10px rgba(10, 42, 102, 0.12);
     }
 
     .mobile-user-card__top {
@@ -662,6 +705,7 @@ import { UserListItem, UserListQuery, UsersService } from './users.service';
 })
 export class UsersListComponent implements OnInit, OnDestroy {
   private readonly usersService = inject(UsersService);
+  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -670,6 +714,7 @@ export class UsersListComponent implements OnInit, OnDestroy {
   private readonly searchInput$ = new Subject<string>();
 
   protected readonly users = signal<UserListItem[]>([]);
+  protected readonly availableDepots = signal<Depot[]>([]);
   protected readonly loading = signal(true);
   protected readonly totalCount = signal(0);
   protected readonly page = signal(1);
@@ -682,10 +727,19 @@ export class UsersListComponent implements OnInit, OnDestroy {
   protected readonly selectedUserId = signal<number | string | null>(null);
   protected readonly detailModalOpen = signal(false);
 
+  protected readonly assignTargetUser = signal<UserListItem | null>(null);
+  protected readonly selectedAssignDepotId = signal<number | null>(null);
+  protected readonly assigningUserId = signal<number | string | null>(null);
+
   protected readonly pendingToggleUser = signal<UserListItem | null>(null);
   protected readonly togglingId = signal<number | string | null>(null);
 
   ngOnInit(): void {
+    this.depotService.list({ page: 1, page_size: 100 }).subscribe({
+      next: (res) => this.availableDepots.set(res.results ?? []),
+      error: () => {},
+    });
+
     this.searchInput$
       .pipe(debounceTime(300), distinctUntilChanged(), takeUntil(this.destroy$))
       .subscribe((term) => {
@@ -723,6 +777,67 @@ export class UsersListComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.destroy$.next();
     this.destroy$.complete();
+  }
+
+  protected formatDepotLabel(user: UserListItem): string {
+    if (user.role !== 'EMPLOYEE') {
+      return '(aucun)';
+    }
+    if (user.depot) {
+      return `${user.depot.code} — ${user.depot.name}`;
+    }
+    return '(aucun)';
+  }
+
+  protected openAssignDepot(user: UserListItem): void {
+    this.assignTargetUser.set(user);
+    this.selectedAssignDepotId.set(user.depot?.id ?? user.depot_id ?? null);
+  }
+
+  protected cancelAssignDepot(): void {
+    this.assignTargetUser.set(null);
+    this.selectedAssignDepotId.set(null);
+  }
+
+  protected onAssignDepotChange(event: Event): void {
+    const select = event.target as HTMLSelectElement;
+    if (!select.value) {
+      this.selectedAssignDepotId.set(null);
+      return;
+    }
+    const parsed = Number.parseInt(select.value, 10);
+    this.selectedAssignDepotId.set(Number.isFinite(parsed) ? parsed : null);
+  }
+
+  protected confirmAssignDepot(user: UserListItem): void {
+    if (this.assigningUserId() !== null) {
+      return;
+    }
+    this.assigningUserId.set(user.id);
+    const depotId = this.selectedAssignDepotId();
+
+    this.usersService.assignDepot(user.id, depotId).subscribe({
+      next: (updated) => {
+        this.assigningUserId.set(null);
+        this.users.update((list) =>
+          list.map((item) =>
+            item.id === user.id
+              ? {
+                  ...item,
+                  depot_id: updated.depot_id ?? depotId,
+                  depot: updated.depot ?? null,
+                }
+              : item,
+          ),
+        );
+        this.cancelAssignDepot();
+        this.toast.success('Dépôt mis à jour pour cet employé.');
+      },
+      error: (err: ApiError) => {
+        this.assigningUserId.set(null);
+        this.toast.error(err.message || "Impossible d'assigner ce dépôt.");
+      },
+    });
   }
 
   protected totalPages(): number {

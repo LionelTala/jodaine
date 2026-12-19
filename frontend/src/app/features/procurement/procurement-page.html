@@ -6,6 +6,24 @@
     </div>
 
     <div class="header-actions">
+      @if (showDepotSelector()) {
+        <div class="depot-selector">
+          <label class="depot-selector__label" for="proc-depot">Dépôt</label>
+          <select
+            id="proc-depot"
+            class="depot-selector__select"
+            [ngModel]="depotId() ?? ''"
+            (ngModelChange)="onDepotChange($event)"
+          >
+            <option value="">— Sélectionner —</option>
+            @for (d of depots(); track d.id) {
+              <option [value]="d.id">{{ d.code }} — {{ d.name }}</option>
+            }
+          </select>
+        </div>
+      } @else if (auth.user()?.depot; as empDepot) {
+        <span class="depot-badge">{{ empDepot.code }} — {{ empDepot.name }}</span>
+      }
       <button
         type="button"
         class="cart-trigger-btn"
@@ -62,7 +80,12 @@
     </div>
   </section>
 
-  @if (loading()) {
+  @if (needsDepot()) {
+    <div class="state-card" role="status">
+      <p class="state-card__title">Veuillez sélectionner un dépôt pour afficher les produits.</p>
+      <p class="state-card__text">Utilisez le sélecteur « Dépôt » en haut de page.</p>
+    </div>
+  } @else if (loading()) {
     <div class="state-card" role="status">
       <p class="state-card__title">Chargement des produits…</p>
       <p class="state-card__text">Récupération de la liste depuis le catalogue.</p>
@@ -111,7 +134,7 @@
                   {{ item.product.packaging_type_label }}
                   <span class="cell-sub">({{ item.product.units_per_pack }} btl)</span>
                 </td>
-                <td class="cell-strong">{{ formatStock(item) }}</td>
+                <td class="cell-strong">{{ formatStockText(item) }}</td>
                 <td>
                   <div class="qty-control">
                     <input
@@ -164,7 +187,7 @@
           <dl class="product-card__metrics">
             <div>
               <dt>Stock actuel</dt>
-              <dd>{{ formatStock(item) }}</dd>
+              <dd>{{ formatStockText(item) }}</dd>
             </div>
           </dl>
 
@@ -452,3 +475,4 @@
     </div>
   }
 </div>
+
