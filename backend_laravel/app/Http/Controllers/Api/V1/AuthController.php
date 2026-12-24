@@ -69,6 +69,8 @@ class AuthController extends Controller
 
         $request->session()->regenerate();
         Auth::login($user);
+        $user->last_login = now();
+        $user->save();
 
         $csrf = Str::random(40);
         $this->setCsrfCookie($csrf);

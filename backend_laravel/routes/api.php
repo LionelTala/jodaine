@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\CashController;
 use App\Http\Controllers\Api\V1\BankController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\SecurityAuditController;
 use App\Http\Controllers\Api\V1\ProcurementController;
 use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\InventoryController;
@@ -161,5 +162,8 @@ Route::prefix('v1')->group(function () {
         // Catalogue + audit
         Route::get('permissions', [PermissionController::class, 'catalogue']);
         Route::get('audit', [AuditController::class, 'index']);
+        Route::get('audit/security', [SecurityAuditController::class, 'security']);
+        Route::get('audit/login-attempts', [SecurityAuditController::class, 'loginAttempts']);
+        Route::get('audit/activity', [SecurityAuditController::class, 'activity']);
     });
 });

@@ -15,11 +15,6 @@ import { NavigationService } from '../../core/navigation/navigation.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { PageHeaderComponent } from '../../shared/page-header';
 
-/**
- * Type local du composant. Doit rester compatible avec PriceVersion (contrat Laravel)
- * ET tolérer d'éventuels champs additionnels (is_initial / changes) que le backend
- * pourrait fournir.
- */
 export interface PriceHistoryActor {
   id?: number | string | null;
   username?: string | null;
@@ -107,7 +102,7 @@ function formatAuthor(actor: PriceHistoryActor | null | undefined): {
           <a
             class="btn-back"
             [routerLink]="['/catalogue/produits', productId()]"
-            [queryParams]="{ depot: depotId() ?? null }"
+            [queryParams]="{ depot: depotId() ?? productInfo()?.depot_id ?? null }"
           >
             Retour à la fiche
           </a>
@@ -495,7 +490,6 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-
     const id = String(this.route.snapshot.paramMap.get('id') ?? '');
     this.productId.set(id);
 
@@ -511,7 +505,8 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
       }
 
       if (id) {
-        this.catalogApi.getProduct(id, null).subscribe({
+        // GET /catalog/products/{id} : pas de ?depot= (le produit porte son dépôt).
+        this.catalogApi.getProduct(id).subscribe({
           next: (prod) => {
             this.productInfo.set(prod);
             if (prod?.name) {
@@ -533,7 +528,6 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-
   protected loadHistory(targetPage: number): void {
     const id = this.productId();
     if (!id) return;
@@ -541,8 +535,9 @@ export class PriceHistoryComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.errorMsg.set(null);
 
+    // getProductPriceHistoryPaged(id, query) : pas de depotId, le produit porte son dépôt.
     this.catalogApi
-      .getProductPriceHistoryPaged(id, this.depotId(), {
+      .getProductPriceHistoryPaged(id, {
         page: targetPage,
         page_size: this.pageSize(),
       })

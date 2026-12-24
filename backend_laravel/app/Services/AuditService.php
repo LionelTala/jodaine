@@ -5,9 +5,12 @@ namespace App\Services;
 use App\Models\AuditLog;
 use App\Models\User;
 use Illuminate\Http\Request;
+use App\Services\GeoContextService;
 
 class AuditService
 {
+    public function __construct(private GeoContextService $geo) {}
+
     public function log(
         string $action,
         ?User $actor = null,
@@ -26,6 +29,8 @@ class AuditService
             }
         }
 
+        $context = $request ? $this->geo->buildContext($request) : null;
+
         return AuditLog::create([
             'action' => $action,
             'actor_id' => $actor?->id,
@@ -35,6 +40,7 @@ class AuditService
             'ip_address' => $ip,
             'user_agent' => $ua,
             'details' => $details,
+            'context' => $context,
             'created_at' => now(),
         ]);
     }

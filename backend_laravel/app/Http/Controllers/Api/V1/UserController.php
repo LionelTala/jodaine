@@ -29,7 +29,9 @@ class UserController extends Controller
     {
         $this->requireAdmin($request);
 
-        $query = User::query()->orderBy('last_name')->orderBy('first_name')->orderBy('username');
+        $query = User::query()
+            ->where('role', '!=', User::ROLE_SUPER_ADMIN)
+            ->orderBy('last_name')->orderBy('first_name')->orderBy('username');
 
         $search = trim((string) $request->query('search', ''));
         if ($search !== '') {

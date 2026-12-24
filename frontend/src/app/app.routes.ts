@@ -1,4 +1,4 @@
-import { CanActivateFn, Routes } from '@angular/router';
+﻿import { CanActivateFn, Routes } from '@angular/router';
 import { LandingPageComponent } from './pages/landing/landing-page.component';
 
 import {
@@ -401,6 +401,13 @@ export const routes: Routes = [
             (m) => m.ProcurementPageComponent,
           ),
       },
+        {
+          path: 'audit',
+          canActivate: [roleGuard('SUPER_ADMIN')],
+          data: { breadcrumb: "Journal d'audit" },
+          loadComponent: () =>
+            import('./features/audit/audit-page').then((m) => m.AuditPageComponent),
+        },
     ],
   },
   { path: '**', redirectTo: '' },

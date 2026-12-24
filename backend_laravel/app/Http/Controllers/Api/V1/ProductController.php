@@ -186,10 +186,17 @@ class ProductController extends Controller
         if (! $request->user()) throw new ApiError('not_authenticated', 401);
         if (! $this->policy->canManageProducts($request->user())) throw new ApiError('permission_denied', 403);
 
-        $depotId = $this->resolveDepotId($request);
+        $depotId = $this->resolveDepotIdOptional($request);
         $product = Product::with(['brand', 'category', 'subcategory', 'depot'])->find($productId);
         if (! $product) throw new ApiError('not_found', 404);
-        if ($product->depot_id !== $depotId) throw new ApiError('not_found', 404);
+        // Anti-cross-depot : si un depot est fourni, il doit correspondre
+        if ($depotId !== null && $product->depot_id !== $depotId) {
+            throw new ApiError('not_found', 404);
+        }
+        // Pour un EMPLOYEE, le produit doit appartenir a son depot
+        if (! $request->user()->isAdmin() && $product->depot_id !== (int) $request->user()->depot_id) {
+            throw new ApiError('not_found', 404);
+        }
 
         $data = $request->all();
         if (isset($data['category']) && (int) $data['category'] !== $product->category_id) {
@@ -308,6 +315,20 @@ class ProductController extends Controller
             throw new ApiError('validation_error', 400, null,
                 ['depot' => ['Le paramètre « depot » est obligatoire pour un administrateur.']]);
         }
+        $depot = Depot::find((int) $depotId);
+        if (! $depot) throw new ApiError('not_found', 404);
+        return (int) $depot->id;
+    }
+
+    private function resolveDepotIdOptional(Request $request): ?int
+    {
+        $user = $request->user();
+        if (! $user->isAdmin()) {
+            if (! $user->depot_id) throw new ApiError('permission_denied', 403);
+            return (int) $user->depot_id;
+        }
+        $depotId = $request->query('depot');
+        if (! $depotId || ! is_numeric($depotId)) return null;
         $depot = Depot::find((int) $depotId);
         if (! $depot) throw new ApiError('not_found', 404);
         return (int) $depot->id;

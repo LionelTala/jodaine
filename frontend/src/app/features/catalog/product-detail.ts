@@ -10,8 +10,6 @@ import {
   ProductDetail,
   isDepotMissing,
 } from '../../core/catalog/catalog.api';
-import { Depot } from '../../core/models/depot.model';
-import { DepotService } from '../../core/services/depot.service';
 import { ApiError } from '../../core/models/api-error.model';
 import { ToastService } from '../../core/toast/toast';
 import { ModalComponent } from '../../shared/modal';
@@ -37,17 +35,21 @@ import { PageHeaderComponent } from '../../shared/page-header';
 
           <a
             [routerLink]="['/catalogue/produits']"
+            [queryParams]="{ depot: depotId() ?? product()?.depot_id ?? null }"
             class="btn-secondary"
           >
             Retour à la liste
           </a>
+
           @if (canManage() && product(); as p) {
             <a
               [routerLink]="['/catalogue/produits', p.id, 'modifier']"
+              [queryParams]="{ depot: p.depot_id ?? depotId() ?? null }"
               class="btn-secondary"
             >
               Modifier
             </a>
+
             @if (p.is_active) {
               <button
                 type="button"
@@ -68,6 +70,7 @@ import { PageHeaderComponent } from '../../shared/page-header';
               </button>
             }
           }
+
           <button type="button" class="btn-accent" (click)="scrollToHistory()">
             Consulter l'historique des prix
           </button>
@@ -660,7 +663,6 @@ import { PageHeaderComponent } from '../../shared/page-header';
 export class ProductDetailComponent implements OnInit, OnDestroy {
   private readonly catalogApi = inject(CatalogService);
   protected readonly auth = inject(AuthService);
-  private readonly depotService = inject(DepotService);
   private readonly toast = inject(ToastService);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
@@ -675,7 +677,6 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   });
 
   protected readonly depotId = signal<number | null>(null);
-  protected readonly depots = signal<Depot[]>([]);
 
   protected readonly productId = signal<string | null>(null);
   protected readonly product = signal<ProductDetail | null>(null);
@@ -700,11 +701,10 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
-
     const id = this.route.snapshot.paramMap.get('id');
     this.productId.set(id);
 
-    // Source de verite : ?depot= dans l'URL.
+    // Source de vérité : ?depot= dans l'URL.
     this.route.queryParamMap.pipe(takeUntil(this.destroy$)).subscribe((params) => {
       const qDepotRaw = params.get('depot');
       const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
@@ -727,7 +727,6 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     this.destroy$.next();
     this.destroy$.complete();
   }
-
 
   protected isCrate(packagingType: PackagingType): boolean {
     return packagingType === 'CRATE';
@@ -822,8 +821,10 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     const current = this.product();
     if (!current || !this.canManage() || this.toggling()) return;
     this.toggling.set(true);
+
+    // PATCH : pas de depot_id dans le body (le backend utilise le dépôt du produit).
     this.catalogApi
-      .updateProduct(current.id, { is_active: false }, null)
+      .updateProduct(current.id, { is_active: false })
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (updated) => {
@@ -844,8 +845,9 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     const current = this.product();
     if (!current || !this.canManage() || this.toggling()) return;
     this.toggling.set(true);
+
     this.catalogApi
-      .updateProduct(current.id, { is_active: true }, null)
+      .updateProduct(current.id, { is_active: true })
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (updated) => {
@@ -870,8 +872,9 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.loadError.set(null);
 
+    // GET /catalog/products/{id} : pas de ?depot= (le produit porte son dépôt).
     this.catalogApi
-      .getProduct(id, null)
+      .getProduct(id)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (prod) => {
@@ -894,8 +897,9 @@ export class ProductDetailComponent implements OnInit, OnDestroy {
     this.historyLoading.set(true);
     this.historyError.set(null);
 
+    // Historique attaché au produit : pas de ?depot=.
     this.catalogApi
-      .getProductPriceHistory(id, null)
+      .getProductPriceHistory(id)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: (entries) => {

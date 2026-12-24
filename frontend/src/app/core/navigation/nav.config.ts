@@ -1,4 +1,4 @@
-import { UserRole } from '../auth/auth.service';
+﻿import { UserRole } from '../auth/auth.service';
 
 // Pour ajouter un futur module, déclare uniquement une entrée dans NAV_CONFIG
 // (par exemple : { id: 'customers', label: 'Clients', route: '/clients', icon: '...', permission:'customers.view' }).
@@ -173,6 +173,10 @@ const ICON_BANK = [
   'M19 10V17',
   'M2 17H22',
   'M12 3L2 8V10H22V8L12 3Z',
+];
+const ICON_AUDIT = [
+  'M12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2Z',
+  'M12 6V12L16 14',
 ];
 
 export const NAV_CONFIG: NavConfiguration = {
@@ -400,6 +404,14 @@ export const NAV_CONFIG: NavConfiguration = {
           route: '/utilisateurs/historique',
           icon: ICON_HISTORY,
           roles: ['SUPER_ADMIN', 'ADMIN'],
+        },
+        {
+          id: 'audit',
+          label: "Journal d'audit",
+          description: "Consulter les journaux de sécurité, de connexions et d'activité.",
+          route: '/audit',
+          icon: ICON_AUDIT,
+          roles: ['SUPER_ADMIN'],
         },
       ],
     },

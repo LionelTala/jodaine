@@ -10,9 +10,9 @@ class AuditLog extends Model
     public $timestamps = false;
     protected $fillable = [
         'action', 'actor_id', 'actor_label', 'target_id', 'target_label',
-        'ip_address', 'user_agent', 'details', 'created_at',
+        'ip_address', 'user_agent', 'details', 'context', 'created_at',
     ];
-    protected $casts = ['details' => 'array', 'created_at' => 'datetime'];
+    protected $casts = ['details' => 'array', 'context' => 'array', 'created_at' => 'datetime'];
 
     public const ACTION_LOGIN_SUCCESS = 'login_success';
     public const ACTION_LOGIN_FAILURE = 'login_failure';

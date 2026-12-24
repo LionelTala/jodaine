@@ -22,6 +22,8 @@ import { Depot } from '../../core/models/depot.model';
 import { DepotService } from '../../core/services/depot.service';
 import { PageHeaderComponent } from '../../shared/page-header';
 
+type Period = 'today' | 'yesterday' | '7d' | '30d' | 'month' | 'all' | 'custom';
+
 function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const parsed = new Date(iso);
@@ -44,6 +46,23 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
   const fracClean = fracPartRaw.replace(/0+$/, '');
   const prefix = negative ? '-' : '';
   return fracClean ? `${prefix}${grouped},${fracClean}` : `${prefix}${grouped}`;
+}
+
+function formatIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function todayIso(): string {
+  return formatIsoDate(new Date());
+}
+
+function subtractDays(base: Date, n: number): Date {
+  const d = new Date(base);
+  d.setDate(d.getDate() - n);
+  return d;
 }
 
 @Component({
@@ -106,6 +125,22 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
                 [value]="search()"
                 (input)="onSearchInput($event)"
               />
+            </div>
+            <div class="field">
+              <label class="label" for="ventes-period">Période</label>
+              <select
+                id="ventes-period"
+                class="input"
+                (change)="onPeriodChange($event)"
+              >
+                <option value="today" [selected]="period() === 'today'">Aujourd'hui</option>
+                <option value="yesterday" [selected]="period() === 'yesterday'">Hier</option>
+                <option value="7d" [selected]="period() === '7d'">7 derniers jours</option>
+                <option value="30d" [selected]="period() === '30d'">30 derniers jours</option>
+                <option value="month" [selected]="period() === 'month'">Ce mois</option>
+                <option value="all" [selected]="period() === 'all'">Tout (sans filtre)</option>
+                <option value="custom" [selected]="period() === 'custom'">Personnalisé</option>
+              </select>
             </div>
             <div class="field">
               <label class="label" for="ventes-from">Date début</label>
@@ -317,11 +352,11 @@ function formatDecimalAmount(raw: string | number | null | undefined): string {
 
     .filters-grid {
       display: grid;
-      grid-template-columns: minmax(200px, 2fr) repeat(2, minmax(140px, 1fr)) auto;
+      grid-template-columns: minmax(200px, 2fr) minmax(140px, 1fr) repeat(2, minmax(140px, 1fr)) auto;
       gap: 0.75rem 0.9rem;
       align-items: end;
     }
-    @media (max-width: 900px) { .filters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 1100px) { .filters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 560px) { .filters-grid { grid-template-columns: 1fr; } }
 
     .field { display: flex; flex-direction: column; gap: 0.3rem; min-width: 0; }
@@ -458,8 +493,10 @@ export class OrdersVentesComponent implements OnInit, OnDestroy {
   protected readonly errorMsg = signal<string | null>(null);
 
   protected readonly search = signal<string>('');
-  protected readonly dateFrom = signal<string>('');
-  protected readonly dateTo = signal<string>('');
+  // Par défaut : aujourd'hui → aujourd'hui (format YYYY-MM-DD)
+  protected readonly dateFrom = signal<string>(todayIso());
+  protected readonly dateTo = signal<string>(todayIso());
+  protected readonly period = signal<Period>('today');
 
   protected readonly totalPages = computed(() =>
     Math.max(1, Math.ceil(this.totalCount() / this.pageSize)),
@@ -526,11 +563,63 @@ export class OrdersVentesComponent implements OnInit, OnDestroy {
     const target = event.target as HTMLInputElement;
     if (bound === 'from') this.dateFrom.set(target.value);
     else this.dateTo.set(target.value);
+    // L'utilisateur saisit manuellement → période "Personnalisé"
+    this.period.set('custom');
+    this.fetch(1);
+  }
+
+  protected onPeriodChange(event: Event): void {
+    const val = (event.target as HTMLSelectElement).value as Period;
+    this.period.set(val);
+
+    const today = new Date();
+
+    switch (val) {
+      case 'today': {
+        const t = formatIsoDate(today);
+        this.dateFrom.set(t);
+        this.dateTo.set(t);
+        break;
+      }
+      case 'yesterday': {
+        const y = formatIsoDate(subtractDays(today, 1));
+        this.dateFrom.set(y);
+        this.dateTo.set(y);
+        break;
+      }
+      case '7d': {
+        this.dateFrom.set(formatIsoDate(subtractDays(today, 6)));
+        this.dateTo.set(formatIsoDate(today));
+        break;
+      }
+      case '30d': {
+        this.dateFrom.set(formatIsoDate(subtractDays(today, 29)));
+        this.dateTo.set(formatIsoDate(today));
+        break;
+      }
+      case 'month': {
+        const first = new Date(today.getFullYear(), today.getMonth(), 1);
+        this.dateFrom.set(formatIsoDate(first));
+        this.dateTo.set(formatIsoDate(today));
+        break;
+      }
+      case 'all': {
+        this.dateFrom.set('');
+        this.dateTo.set('');
+        break;
+      }
+      case 'custom': {
+        // On garde les dates actuelles ; l'utilisateur les modifiera
+        // via les champs Date début / Date fin.
+        return;
+      }
+    }
     this.fetch(1);
   }
 
   protected resetFilters(): void {
     this.search.set('');
+    this.period.set('all');
     this.dateFrom.set('');
     this.dateTo.set('');
     this.fetch(1);

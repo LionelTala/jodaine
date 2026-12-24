@@ -67,6 +67,22 @@ function coerceId(raw: string): number | string {
   return trimmed;
 }
 
+/**
+ * Extrait un ID (number | string) d'une valeur qui pourrait être :
+ *   - un number ou string direct (ID brut)
+ *   - un objet { id: number | string, ... } (référence dénormalisée)
+ *   - null / undefined
+ */
+function toId(val: unknown): number | string | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number' || typeof val === 'string') return val;
+  if (typeof val === 'object' && 'id' in val) {
+    const id = (val as { id: unknown }).id;
+    if (typeof id === 'number' || typeof id === 'string') return id;
+  }
+  return null;
+}
+
 @Component({
   selector: 'app-product-form',
   imports: [PageHeaderComponent],
@@ -150,13 +166,12 @@ function coerceId(raw: string): number | string {
                 <select
                   id="prod-brand"
                   class="input"
-                  [value]="brandId()"
                   (change)="onBrandChange($event)"
                   (blur)="onFieldBlur('brand')"
                 >
-                  <option value="">Sélectionner une marque</option>
+                  <option value="" [selected]="!brandId()">Sélectionner une marque</option>
                   @for (b of selectableBrands(); track b.id) {
-                    <option [value]="b.id">
+                    <option [value]="b.id" [selected]="String(b.id) === brandId()">
                       {{ b.name }}{{ b.is_active ? '' : ' (inactive)' }}
                     </option>
                   }
@@ -177,13 +192,14 @@ function coerceId(raw: string): number | string {
                   <select
                     id="prod-category"
                     class="input"
-                    [value]="categoryId()"
                     (change)="onCategoryChange($event)"
                     (blur)="onFieldBlur('category')"
                   >
-                    <option value="">Sélectionner une catégorie</option>
+                    <option value="" [selected]="!categoryId()">Sélectionner une catégorie</option>
                     @for (c of selectableCategories(); track c.id) {
-                      <option [value]="c.id">{{ c.name }}</option>
+                      <option [value]="c.id" [selected]="String(c.id) === categoryId()">
+                        {{ c.name }}
+                      </option>
                     }
                   </select>
                 }
@@ -223,12 +239,11 @@ function coerceId(raw: string): number | string {
                   <select
                     id="prod-packaging"
                     class="input"
-                    [value]="packagingType()"
                     (change)="onPackagingChange($event)"
                     (blur)="onFieldBlur('packaging_type')"
                   >
-                    <option value="CRATE">Casier</option>
-                    <option value="CARTON">Carton</option>
+                    <option value="CRATE" [selected]="packagingType() === 'CRATE'">Casier</option>
+                    <option value="CARTON" [selected]="packagingType() === 'CARTON'">Carton</option>
                   </select>
                 } @else {
                   <div class="locked-box" id="prod-packaging">
@@ -767,6 +782,11 @@ export class ProductFormComponent implements OnInit, OnDestroy {
   private readonly toast = inject(ToastService);
 
   protected readonly formatThousands = formatThousands;
+  /**
+   * Exposé au template pour utiliser String(...) dans les expressions
+   * (le global JS String n'est pas dans le scope Angular du template).
+   */
+  protected readonly String = String;
   protected readonly canManage = computed(() => this.auth.hasPermission('products.manage'));
 
   protected readonly showDepotSelector = computed(() => {
@@ -962,21 +982,32 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       });
     }
 
-    // Source de verite : ?depot= dans l'URL (comme les autres ecrans).
+    // Résolution du depot_id, par ordre de priorité :
+    //   1) ?depot= dans l'URL (source de vérité des écrans liste/create)
+    //   2) user.depot (EMPLOYEE)
+    //   3) product.depot_id (sera résolu plus bas en édition)
     const qDepotRaw = this.route.snapshot.queryParamMap.get('depot');
     const qDepot = qDepotRaw ? Number.parseInt(qDepotRaw, 10) : NaN;
-    const initialDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
-    this.depotId.set(initialDepotId);
+    const urlDepotId = Number.isFinite(qDepot) && qDepot > 0 ? qDepot : null;
+    const empDepotId = this.auth.user()?.depot?.id ?? null;
+    this.depotId.set(urlDepotId ?? empDepotId ?? null);
 
-    // En edition, le produit a deja un depot : le backend le connait, pas besoin
-    // d'exiger ?depot=. En creation, un depot est obligatoire (needsDepot()).
-    if (this.needsDepot()) {
-      return;
-    }
     if (!this.canManage()) {
       return;
     }
 
+    if (this.isEditMode()) {
+      // En édition : on charge le produit D'ABORD pour connaître son depot_id,
+      // PUIS les listes dépendantes du dépôt (catégories, marques).
+      this.loadingInitial.set(true);
+      this.loadExistingProduct(this.productId!);
+      return;
+    }
+
+    // En création : un dépôt est obligatoire pour un ADMIN (needsDepot()).
+    if (this.needsDepot()) {
+      return;
+    }
     this.loadInitialData();
   }
 
@@ -1031,16 +1062,17 @@ export class ProductFormComponent implements OnInit, OnDestroy {
           .subscribe({
             next: (brandsRes) => {
               this.brands.set(brandsRes.results ?? []);
-              if (this.productId) {
-                this.loadExistingProduct(this.productId);
-              } else {
-                this.emptyReturnRequired.set(this.packagingType() === 'CRATE');
-                this.loadingInitial.set(false);
-              }
+              // Mode création uniquement (l'édition passe par loadExistingProduct)
+              this.emptyReturnRequired.set(this.packagingType() === 'CRATE');
+              this.loadingInitial.set(false);
             },
             error: (err: ApiErrorLike) => {
               this.loadingInitial.set(false);
-              this.loadError.set(err.message || 'Impossible de charger les marques.');
+              this.loadError.set(
+                isDepotMissing(err as never)
+                  ? 'Veuillez sélectionner un dépôt pour accéder au formulaire.'
+                  : err.message || 'Impossible de charger les marques.',
+              );
             },
           });
       },
@@ -1056,100 +1088,59 @@ export class ProductFormComponent implements OnInit, OnDestroy {
   }
 
   private loadExistingProduct(id: string): void {
-    this.catalogApi.getProduct(id, null).subscribe({
+    // GET /catalog/products/{id} : PAS de ?depot= (le produit porte son depot_id).
+    this.catalogApi.getProduct(id).subscribe({
       next: (prod) => {
         this.existingProduct.set(prod);
-        const catObj = typeof prod.category === 'object' && prod.category ? prod.category : null;
-        const brandObj = typeof prod.brand === 'object' && prod.brand ? prod.brand : null;
-        const subObj =
-          typeof prod.subcategory === 'object' && prod.subcategory ? prod.subcategory : null;
 
-        const resolvedCatId = catObj ? String(catObj.id) : String(prod.category ?? '');
-        const resolvedBrandId = brandObj ? String(brandObj.id) : String(prod.brand ?? '');
-        const resolvedPkg: PackagingType =
-          prod.packaging_type ?? catObj?.packaging_type ?? 'CRATE';
-        const volNum = prod.volume_cl !== undefined && prod.volume_cl !== null ? Number(prod.volume_cl) : 1;
-        const unitsNum = Number(prod.units_per_pack);
-        const purchNum =
-          prod.purchase_price_pack !== null && prod.purchase_price_pack !== undefined
-            ? Number(prod.purchase_price_pack)
-            : 1;
-        const salePackNum = Number(prod.sale_price_pack);
-        const saleHalfNum =
-          prod.sale_price_half_pack !== null && prod.sale_price_half_pack !== undefined
-            ? Number(prod.sale_price_half_pack)
+        // Résolution finale du depot_id :
+        //   URL > product.depot_id > user.depot
+        // En édition, product.depot_id est la source de vérité.
+        const prodDepotId =
+          prod.depot_id !== null && prod.depot_id !== undefined
+            ? Number(prod.depot_id)
             : null;
-        const saleUnitNum = Number(prod.sale_price_unit);
-        const emptyReturnVal =
-          prod.empty_return_required !== undefined
-            ? Boolean(prod.empty_return_required)
-            : resolvedPkg === 'CRATE';
-        const activeVal = Boolean(prod.is_active);
-        const subName = prod.subcategory_name || subObj?.name || 'la sous-catégorie actuelle';
+        const resolvedDepotId =
+          prodDepotId ??
+          this.depotId() ??
+          (this.auth.user()?.depot?.id ?? null);
 
-        if (catObj && !this.categories().some((c) => String(c.id) === String(catObj.id))) {
-          this.categories.update((list) => [
-            ...list,
-            {
-              id: catObj.id,
-              name: catObj.name,
-              code: catObj.code ?? '',
-              packaging_type: resolvedPkg,
-              pack_label: prod.pack_label ?? catObj.pack_label ?? (resolvedPkg === 'CRATE' ? 'Casier' : 'Carton'),
-              sells_half_pack: Boolean(prod.sells_half_pack ?? catObj.sells_half_pack ?? resolvedPkg === 'CRATE'),
-              allow_mixed_packaging: Boolean(catObj.allow_mixed_packaging),
-              is_active: true,
-              product_count: 0,
-              subcategory_count: 0,
-            },
-          ]);
+        if (resolvedDepotId !== null && resolvedDepotId > 0) {
+          this.depotId.set(resolvedDepotId);
         }
 
-        if (brandObj && !this.brands().some((b) => String(b.id) === String(brandObj.id))) {
-          this.brands.update((list) => [
-            ...list,
-            {
-              id: brandObj.id,
-              name: brandObj.name,
-              is_active: brandObj.is_active ?? false,
-              product_count: 0,
-            },
-          ]);
-        }
-
-        this.nameInput.set(prod.name ?? '');
-        this.brandId.set(resolvedBrandId);
-        this.categoryId.set(resolvedCatId);
-        this.packagingType.set(resolvedPkg);
-        this.volumeInput.set(String(volNum));
-        this.unitsInput.set(String(unitsNum));
-        this.purchasePriceInput.set(String(purchNum));
-        this.salePackInput.set(String(salePackNum));
-        this.saleHalfInput.set(saleHalfNum !== null ? String(saleHalfNum) : '');
-        this.saleUnitInput.set(String(saleUnitNum));
-        this.emptyReturnRequired.set(emptyReturnVal);
-        this.isActive.set(activeVal);
-
-        this.initialSnapshot = {
-          name: prod.name ?? '',
-          brandId: resolvedBrandId,
-          volumeCl: volNum,
-          unitsPerPack: unitsNum,
-          purchasePricePack: purchNum,
-          salePack: salePackNum,
-          saleHalf: saleHalfNum,
-          saleUnit: saleUnitNum,
-          emptyReturnRequired: emptyReturnVal,
-          isActive: activeVal,
-          subcategoryName: subName,
-        };
-
-        if (prod.name) {
-          this.nav.setBreadcrumbLabel('product', id, `Modifier ${prod.name}`);
-        }
-
-        this.loadingInitial.set(false);
-        this.previewTrigger$.next();
+        // Maintenant qu'on a le depot_id, on charge les listes dépendantes.
+        this.catalogApi.listCategories({ is_active: 'true' }, this.depotId()).subscribe({
+          next: (cats) => {
+            this.categories.set(cats ?? []);
+            this.catalogApi
+              .listBrands({ is_active: 'true', page_size: 100 }, this.depotId())
+              .subscribe({
+                next: (brandsRes) => {
+                  this.brands.set(brandsRes.results ?? []);
+                  this.hydrateFormFromProduct(prod);
+                  this.loadingInitial.set(false);
+                  this.previewTrigger$.next();
+                },
+                error: (err: ApiErrorLike) => {
+                  this.loadingInitial.set(false);
+                  this.loadError.set(
+                    isDepotMissing(err as never)
+                      ? 'Impossible de déterminer le dépôt du produit. Rechargez la page.'
+                      : err.message || 'Impossible de charger les marques.',
+                  );
+                },
+              });
+          },
+          error: (err: ApiErrorLike) => {
+            this.loadingInitial.set(false);
+            this.loadError.set(
+              isDepotMissing(err as never)
+                ? 'Impossible de déterminer le dépôt du produit. Rechargez la page.'
+                : err.message || 'Impossible de charger les catégories.',
+            );
+          },
+        });
       },
       error: (err: ApiErrorLike) => {
         this.loadingInitial.set(false);
@@ -1160,6 +1151,139 @@ export class ProductFormComponent implements OnInit, OnDestroy {
         );
       },
     });
+  }
+
+  /**
+   * Remplit le formulaire à partir du produit chargé.
+   * Suppose que categories() et brands() sont déjà chargées (ou complétées
+   * par fallback si la catégorie/marque du produit n'est pas dans la liste).
+   */
+  private hydrateFormFromProduct(prod: ProductDetail): void {
+    const catObj = typeof prod.category === 'object' && prod.category ? prod.category : null;
+    const brandObj = typeof prod.brand === 'object' && prod.brand ? prod.brand : null;
+    const subObj =
+      typeof prod.subcategory === 'object' && prod.subcategory ? prod.subcategory : null;
+
+    // Résolution de l'ID catégorie (objet OU id simple)
+    const rawCatId = toId(catObj ?? prod.category);
+    const resolvedCatId = rawCatId !== null ? String(rawCatId) : '';
+
+    // Résolution de l'ID marque (objet OU id simple)
+    const rawBrandId = toId(brandObj ?? prod.brand);
+    const resolvedBrandId = rawBrandId !== null ? String(rawBrandId) : '';
+
+    const resolvedPkg: PackagingType =
+      prod.packaging_type ?? catObj?.packaging_type ?? 'CRATE';
+    const volNum =
+      prod.volume_cl !== undefined && prod.volume_cl !== null
+        ? Number(prod.volume_cl)
+        : 1;
+    const unitsNum = Number(prod.units_per_pack);
+    const purchNum =
+      prod.purchase_price_pack !== null && prod.purchase_price_pack !== undefined
+        ? Number(prod.purchase_price_pack)
+        : 1;
+    const salePackNum = Number(prod.sale_price_pack);
+    const saleHalfNum =
+      prod.sale_price_half_pack !== null && prod.sale_price_half_pack !== undefined
+        ? Number(prod.sale_price_half_pack)
+        : null;
+    const saleUnitNum = Number(prod.sale_price_unit);
+    const emptyReturnVal =
+      prod.empty_return_required !== undefined
+        ? Boolean(prod.empty_return_required)
+        : resolvedPkg === 'CRATE';
+    const activeVal = Boolean(prod.is_active);
+    const subName =
+      prod.subcategory_name || subObj?.name || 'la sous-catégorie actuelle';
+
+    // --- Fallback CATÉGORIE : injecter dans categories() si absente ---
+    // Gère les deux formes : category = { id, name, ... } OU category = id + category_name.
+    const fallbackCatId: number | string | null = catObj
+      ? catObj.id
+      : toId(prod.category);
+    const fallbackCatName: string | null = catObj?.name ?? prod.category_name ?? null;
+
+    if (
+      fallbackCatId !== null &&
+      fallbackCatName !== null &&
+      !this.categories().some((c) => String(c.id) === String(fallbackCatId))
+    ) {
+      this.categories.update((list) => [
+        ...list,
+        {
+          id: fallbackCatId,
+          name: fallbackCatName,
+          code: catObj?.code ?? '',
+          packaging_type: resolvedPkg,
+          pack_label:
+            prod.pack_label ??
+            catObj?.pack_label ??
+            (resolvedPkg === 'CRATE' ? 'Casier' : 'Carton'),
+          sells_half_pack: Boolean(
+            prod.sells_half_pack ?? catObj?.sells_half_pack ?? resolvedPkg === 'CRATE',
+          ),
+          allow_mixed_packaging: Boolean(catObj?.allow_mixed_packaging),
+          is_active: true,
+          product_count: 0,
+          subcategory_count: 0,
+        },
+      ]);
+    }
+
+    // --- Fallback MARQUE : injecter dans brands() si absente ---
+    // Gère les deux formes : brand = { id, name, is_active } OU brand = id + brand_name.
+    const fallbackBrandId: number | string | null = brandObj
+      ? brandObj.id
+      : toId(prod.brand);
+    const fallbackBrandName: string | null = brandObj?.name ?? prod.brand_name ?? null;
+
+    if (
+      fallbackBrandId !== null &&
+      fallbackBrandName !== null &&
+      !this.brands().some((b) => String(b.id) === String(fallbackBrandId))
+    ) {
+      this.brands.update((list) => [
+        ...list,
+        {
+          id: fallbackBrandId,
+          name: fallbackBrandName,
+          is_active: brandObj?.is_active ?? false,
+          product_count: 0,
+        },
+      ]);
+    }
+
+    this.nameInput.set(prod.name ?? '');
+    this.brandId.set(resolvedBrandId);
+    this.categoryId.set(resolvedCatId);
+    this.packagingType.set(resolvedPkg);
+    this.volumeInput.set(String(volNum));
+    this.unitsInput.set(String(unitsNum));
+    this.purchasePriceInput.set(String(purchNum));
+    this.salePackInput.set(String(salePackNum));
+    this.saleHalfInput.set(saleHalfNum !== null ? String(saleHalfNum) : '');
+    this.saleUnitInput.set(String(saleUnitNum));
+    this.emptyReturnRequired.set(emptyReturnVal);
+    this.isActive.set(activeVal);
+
+    this.initialSnapshot = {
+      name: prod.name ?? '',
+      brandId: resolvedBrandId,
+      volumeCl: volNum,
+      unitsPerPack: unitsNum,
+      purchasePricePack: purchNum,
+      salePack: salePackNum,
+      saleHalf: saleHalfNum,
+      saleUnit: saleUnitNum,
+      emptyReturnRequired: emptyReturnVal,
+      isActive: activeVal,
+      subcategoryName: subName,
+    };
+
+    if (prod.name) {
+      this.nav.setBreadcrumbLabel('product', String(prod.id), `Modifier ${prod.name}`);
+    }
   }
 
   protected onNameInput(event: Event): void {
@@ -1380,10 +1504,11 @@ export class ProductFormComponent implements OnInit, OnDestroy {
 
   protected executeCancelNavigation(): void {
     this.pendingCancelConfirm.set(false);
+    const queryParams = this.depotId() ? { depot: this.depotId() } : {};
     if (this.isEditMode() && this.productId) {
-      void this.router.navigate(['/catalogue/produits', this.productId]);
+      void this.router.navigate(['/catalogue/produits', this.productId], { queryParams });
     } else {
-      void this.router.navigate(['/catalogue/produits']);
+      void this.router.navigate(['/catalogue/produits'], { queryParams });
     }
   }
 
@@ -1464,7 +1589,8 @@ export class ProductFormComponent implements OnInit, OnDestroy {
             ? `Produit créé. Nouvelle sous-catégorie : ${subChangedName}.`
             : 'Produit créé.';
           this.toast.success(msg);
-          void this.router.navigate(['/catalogue/produits', created.id]);
+          const queryParams = this.depotId() ? { depot: this.depotId() } : {};
+          void this.router.navigate(['/catalogue/produits', created.id], { queryParams });
         },
         error: (err: ApiErrorLike) => {
           this.submitting.set(false);
@@ -1517,7 +1643,8 @@ export class ProductFormComponent implements OnInit, OnDestroy {
       patch.change_note = note;
     }
 
-    this.catalogApi.updateProduct(id, patch, null).subscribe({
+    // PATCH : pas de depot_id dans le body (le backend utilise le dépôt du produit).
+    this.catalogApi.updateProduct(id, patch).subscribe({
       next: (updated) => {
         this.submitting.set(false);
         const subChangedName = this.extractSubcategoryChangedName(updated);
@@ -1525,7 +1652,8 @@ export class ProductFormComponent implements OnInit, OnDestroy {
           ? `Produit modifié. Nouvelle sous-catégorie : ${subChangedName}.`
           : 'Produit modifié.';
         this.toast.success(msg);
-        void this.router.navigate(['/catalogue/produits', updated.id ?? id]);
+        const queryParams = this.depotId() ? { depot: this.depotId() } : {};
+        void this.router.navigate(['/catalogue/produits', updated.id ?? id], { queryParams });
       },
       error: (err: ApiErrorLike) => {
         this.submitting.set(false);

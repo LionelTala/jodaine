@@ -472,12 +472,11 @@ export class CatalogService {
     return this.api.get<Paginated<ProductListItem>>('catalog/products/', params);
   }
 
-  getProduct(
+    getProduct(
     id: number | string,
-    depotId?: number | null,
+    _depotId?: number | null, // ignoré : le produit porte son depot_id (contrat backend)
   ): Observable<ProductDetail> {
-    const params = this.buildParams(depotId);
-    return this.api.get<ProductDetail>(`catalog/products/${id}/`, params);
+    return this.api.get<ProductDetail>(`catalog/products/${id}/`, {});
   }
 
   createProduct(
@@ -509,12 +508,13 @@ export class CatalogService {
     return this.api.post<ProductDetail>('catalog/products/', body);
   }
 
-  updateProduct(
+    updateProduct(
     id: number | string,
     payload: UpdateProductPayload,
-    depotId?: number | null,
+    _depotId?: number | null, // ignoré : le backend utilise le depot_id du produit
   ): Observable<ProductDetail> {
     // category, reference, packaging_type sont IMMUABLES cote backend.
+    // depot_id n'est JAMAIS envoyé en PATCH (le produit connaît son dépôt).
     const partial: UpdateProductPayload = {};
     if (payload.name !== undefined) partial.name = payload.name.trim();
     if (payload.brand !== undefined) partial.brand = payload.brand;
@@ -539,33 +539,29 @@ export class CatalogService {
     if (payload.change_note !== undefined && payload.change_note.trim()) {
       partial.change_note = payload.change_note.trim();
     }
-    const body = this.withDepotId(depotId, partial);
-    return this.api.patch<ProductDetail>(`catalog/products/${id}/`, body);
+    return this.api.patch<ProductDetail>(`catalog/products/${id}/`, partial);
   }
 
   /**
    * Historique des prix — retour TABLEAU (depagine la reponse du backend).
    * Contrat Laravel : { count, page, page_size, results } -> tableau de PriceVersion.
    */
-  getProductPriceHistory(
+    getProductPriceHistory(
     id: number | string,
-    depotId?: number | null,
+    _depotId?: number | null,
     query: { page?: number; page_size?: number } = {},
   ): Observable<PriceVersion[]> {
-    return this.getProductPriceHistoryPaged(id, depotId, query).pipe(
+    return this.getProductPriceHistoryPaged(id, query).pipe(
       map((res) => res.results),
     );
   }
 
-  /**
-   * Historique des prix — retour PAGINE (contrat Laravel complet).
-   */
   getProductPriceHistoryPaged(
     id: number | string,
-    depotId?: number | null,
     query: { page?: number; page_size?: number } = {},
   ): Observable<Paginated<PriceVersion>> {
-    const params = this.buildParams(depotId, {
+    // Pas de ?depot= : l'historique est attaché au produit, qui porte son dépôt.
+    const params = this.buildParams(null, {
       page: query.page,
       page_size: query.page_size,
     });
