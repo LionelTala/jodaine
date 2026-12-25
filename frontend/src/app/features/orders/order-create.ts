@@ -1,4 +1,4 @@
-import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
+﻿import { Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Subject, takeUntil } from 'rxjs';
 import { Depot } from '../../core/models/depot.model';
@@ -46,6 +46,12 @@ interface CatalogProductRecord {
   } | null;
   packaging_type?: string;
   packaging_label?: string;
+  pack_label?: string;
+  // --- Champs backend réels (contrat Laravel /catalog/products) ---
+  sale_price_pack?: string | number | null;
+  sale_price_half_pack?: string | number | null;
+  sale_price_unit?: string | number | null;
+  sells_half_pack?: boolean;
   units_per_pack?: number | string | null;
   pack_size?: number | string | null;
   has_half_pack?: boolean;
@@ -2041,6 +2047,17 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
 
     const payloadLines: OrderCreateLinePayload[] = [];
     for (const line of lines) {
+      if (line.format === 'HALF') {
+        const prod = this.products().find((p) => p.id === line.productId);
+        if (prod && !this.isCrateWithHalfPack(prod)) {
+          this.cartFieldError.set(
+            `Demi-conditionnement indisponible pour « ${line.productName} ». ` +
+            `Choisissez PACK ou UNIT pour cette ligne.`,
+          );
+          hasClientError = true;
+          break;
+        }
+      }
       const qty = Math.floor(line.quantity);
       const priceScaled = parseDecimalToScaled(line.appliedUnitPriceInput, 2);
       const priceStr = normalizeDecimalString(line.appliedUnitPriceInput);
@@ -2187,24 +2204,24 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
     return Number.isFinite(n) ? n : null;
   }
 
-  private isCrateWithHalfPack(p: CatalogProductRecord): boolean {
+  private isCrate(p: CatalogProductRecord): boolean {
     const packType = (p.packaging_type ?? '').toUpperCase();
-    const catCode = (p.category?.code ?? p.category?.slug ?? '').toUpperCase();
-    const isCrate =
-      p.category?.is_crate === true ||
-      packType.includes('CRATE') ||
-      packType.includes('CASIER') ||
-      catCode.includes('CRATE') ||
-      catCode.includes('CASIER');
-    const halfPriceRaw =
-      p.half_pack_price ?? p.half_price ?? p.catalogue_half_price ?? p.unit_price_half;
-    const hasHalfPrice =
-      halfPriceRaw !== null &&
-      halfPriceRaw !== undefined &&
-      String(halfPriceRaw).trim() !== '' &&
-      (parseDecimalToScaled(halfPriceRaw, 2) ?? 0n) > 0n;
-    const explicitHalfFlag = p.has_half_pack === true || p.allow_half_pack === true;
-    return isCrate && (hasHalfPrice || explicitHalfFlag);
+    return packType.includes('CRATE') || packType.includes('CASIER');
+  }
+
+  /**
+   * Contrat backend strict (cf. contexte) :
+   *   packaging_type === 'CRATE' ET sale_price_half_pack !== null
+   *   → sinon le backend renverra 400 "Demi-conditionnement indisponible".
+   * On ne se base PAS sur des flags inventés (has_half_pack/allow_half_pack).
+   */
+  private isCrateWithHalfPack(p: CatalogProductRecord): boolean {
+    if (!this.isCrate(p)) return false;
+    const halfPriceRaw = p.sale_price_half_pack;
+    if (halfPriceRaw === null || halfPriceRaw === undefined) return false;
+    if (String(halfPriceRaw).trim() === '') return false;
+    const scaled = parseDecimalToScaled(halfPriceRaw, 2);
+    return scaled !== null && scaled > 0n;
   }
 
   private pickPositivePrice(...candidates: unknown[]): string | null {
@@ -2218,6 +2235,15 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
     return null;
   }
 
+  /**
+   * Résolution des prix catalogue par format.
+   * PRIORITÉ 1 : les noms backend réels (sale_price_pack / sale_price_half_pack / sale_price_unit).
+   * FALLBACK   : les anciens noms legacy (pack_price / half_price / unit_price, etc.)
+   *              pour rester compatible avec d'éventuels écrans/endpoints qui les exposent encore.
+   *
+   * ⚠️ Pas de fallback "pack/2" pour halfPrice : si sale_price_half_pack est absent
+   *    OU nul, le format HALF ne doit PAS être proposé (cf. contrat backend).
+   */
   private resolveProductPrices(p: CatalogProductRecord): {
     packPrice: string;
     halfPrice: string;
@@ -2227,9 +2253,6 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
     const subcat = (rec['subcategory'] ?? rec['sub_category'] ?? {}) as Record<string, unknown>;
     const cat = (rec['category'] ?? {}) as Record<string, unknown>;
     const nested = (rec['prices'] ?? rec['pricing'] ?? rec['tarifs'] ?? {}) as Record<string, unknown>;
-
-    const unitsPerPack = this.unitsPerPackValue(p);
-    const halfBottles = Math.max(1, Math.floor(unitsPerPack / 2));
 
     const refPrice = this.pickPositivePrice(
       rec['reference_price'],
@@ -2245,7 +2268,9 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
       nested['default'],
     );
 
+    // ---- PACK ----
     const directPack = this.pickPositivePrice(
+      p.sale_price_pack,          // ← nom backend réel (priorité 1)
       p.pack_price,
       p.catalogue_pack_price,
       p.unit_price_pack,
@@ -2257,7 +2282,9 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
       nested['PACK'],
     );
 
+    // ---- UNIT ----
     const directUnit = this.pickPositivePrice(
+      p.sale_price_unit,          // ← nom backend réel (priorité 1)
       p.unit_price,
       p.catalogue_unit_price,
       p.price_unit,
@@ -2268,11 +2295,27 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
       nested['UNIT'],
     );
 
+    // ---- HALF ----
+    // On NE calcule PAS de fallback : si sale_price_half_pack n'est pas fourni
+    // par le backend, le format HALF ne doit pas être proposé.
+    const directHalf = this.pickPositivePrice(
+      p.sale_price_half_pack,     // ← nom backend réel (priorité 1)
+      p.half_pack_price,
+      p.half_price,
+      p.catalogue_half_price,
+      p.unit_price_half,
+      rec['half_crate_price'],
+      rec['demi_casier_price'],
+      nested['half'],
+      nested['HALF'],
+    );
+
     const packPrice =
       directPack ??
       refPrice ??
       (() => {
         const uScaled = directUnit ? parseDecimalToScaled(directUnit, 2) : null;
+        const unitsPerPack = this.unitsPerPackValue(p);
         return uScaled !== null && uScaled > 0n
           ? formatScaled(uScaled * BigInt(unitsPerPack), 2).replace(/\s+/g, '').replace(',', '.')
           : '0.00';
@@ -2282,38 +2325,17 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
       directUnit ??
       (() => {
         const pScaled = parseDecimalToScaled(packPrice, 2);
+        const unitsPerPack = this.unitsPerPackValue(p);
         return pScaled !== null && pScaled > 0n && unitsPerPack > 0
           ? formatScaled(pScaled / BigInt(unitsPerPack), 2).replace(/\s+/g, '').replace(',', '.')
           : (refPrice ?? '0.00');
       })();
 
-    const halfPrice =
-      this.pickPositivePrice(
-        p.half_pack_price,
-        p.half_price,
-        p.catalogue_half_price,
-        p.unit_price_half,
-        rec['half_crate_price'],
-        rec['demi_casier_price'],
-        nested['half'],
-        nested['HALF'],
-      ) ??
-      (() => {
-        const pScaled = parseDecimalToScaled(packPrice, 2);
-        if (pScaled !== null && pScaled > 0n && unitsPerPack > 0) {
-          return formatScaled(
-            (pScaled * BigInt(halfBottles)) / BigInt(unitsPerPack),
-            2,
-          )
-            .replace(/\s+/g, '')
-            .replace(',', '.');
-        }
-        return unitPrice;
-      })();
-
     return {
       packPrice: normalizeDecimalString(packPrice) ?? '0.00',
-      halfPrice: normalizeDecimalString(halfPrice) ?? '0.00',
+      halfPrice: directHalf
+        ? normalizeDecimalString(directHalf) ?? '0.00'
+        : '0.00',
       unitPrice: normalizeDecimalString(unitPrice) ?? '0.00',
     };
   }
@@ -2323,15 +2345,18 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
     const unitsPerPack = this.unitsPerPackValue(p);
     const halfBottles = Math.max(1, Math.floor(unitsPerPack / 2));
 
+    const packLabel = p.pack_label ?? (this.isCrate(p) ? 'Casier' : 'Carton');
+
     const choices: FormatChoice[] = [
       {
         format: 'PACK',
-        label: `Casier / Pack (${unitsPerPack} u.)`,
+        label: `${packLabel} (${unitsPerPack} u.)`,
         cataloguePrice: packPrice,
         unitsMultiplier: unitsPerPack,
       },
     ];
 
+    // HALF : uniquement si packaging_type === 'CRATE' ET sale_price_half_pack défini
     if (this.isCrateWithHalfPack(p)) {
       choices.push({
         format: 'HALF',
@@ -2343,7 +2368,7 @@ export class OrderCreateComponent implements OnInit, OnDestroy {
 
     choices.push({
       format: 'UNIT',
-      label: 'Bouteille / Unité (1 u.)',
+      label: 'Bouteille (1 u.)',
       cataloguePrice: unitPrice,
       unitsMultiplier: 1,
     });
