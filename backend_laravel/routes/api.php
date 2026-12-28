@@ -159,6 +159,7 @@ Route::prefix('v1')->group(function () {
         Route::get('finance/summary', [FinanceController::class, 'summary']);
         Route::get('finance/by-product', [FinanceController::class, 'byProduct']);
         Route::get('finance/evolution', [FinanceController::class, 'evolution']);
+        Route::get('finance/report/pdf', [FinanceController::class, 'reportPdf']);
 
         // Procurement (generation de bon PDF uniquement)
         Route::post('procurement/order/pdf', [ProcurementController::class, 'orderPdf']);

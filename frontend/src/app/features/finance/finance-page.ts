@@ -38,6 +38,7 @@ import {
   FinanceEvolutionResponse,
 } from '../../core/finance/finance.api';
 import { Depot } from '../../core/models/depot.model';
+import { environment } from '../../../environments/environment';
 import { DepotService } from '../../core/services/depot.service';
 import { PageHeaderComponent } from '../../shared/page-header';
 
@@ -120,6 +121,22 @@ interface ByFormatRow {
             </div>
           } @else if (!showDepotSelector() && auth.user()?.depot; as empDepot) {
             <span class="depot-badge">{{ empDepot.code }} - {{ empDepot.name }}</span>
+          }
+          @if (canView()) {
+            <button
+              type="button"
+              class="btn-report"
+              (click)="openFinancePdf()"
+              title="Generer le rapport financier PDF"
+            >
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true" style="width:16px;height:16px;margin-right:6px;">
+                <path d="M6 3h8a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2z"
+                      stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                <path d="M8 8h4M8 11h4M8 14h2"
+                      stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+              Rapport PDF
+            </button>
           }
         </div>
       </app-page-header>
@@ -482,6 +499,15 @@ interface ByFormatRow {
   `,
   styles: [`
     .finance-page { display: flex; flex-direction: column; gap: 1.5rem; }
+    .btn-report {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 0.55rem 0.95rem; border-radius: 8px;
+      border: 1px solid #0d47a1; background: #0d47a1;
+      color: #ffffff; font-weight: 600; font-size: 0.86rem;
+      cursor: pointer; transition: background-color 0.15s ease;
+    }
+    .btn-report:hover { background: #0a3a7d; }
+    .btn-report:disabled { opacity: 0.5; cursor: not-allowed; }
     .header-actions { display: flex; align-items: flex-end; gap: 0.6rem; flex-wrap: wrap; }
     .depot-slot { display: flex; flex-direction: column; gap: 0.25rem; min-width: 14rem; }
     .depot-label { font-size: 0.75rem; font-weight: 600; color: var(--jd-muted, #5b6b82); }
@@ -907,6 +933,20 @@ export class FinancePageComponent implements OnInit, OnDestroy {
   }
 
   // ==================== EVENEMENTS ====================
+
+  protected openFinancePdf(): void {
+    const params = new URLSearchParams();
+    if (this.period() !== 'today') params.set('period', this.period());
+    if (this.period() === 'custom') {
+      if (this.dateFrom()) params.set('date_from', this.dateFrom());
+      if (this.dateTo()) params.set('date_to', this.dateTo());
+    }
+    if (this.depotId() !== null) params.set('depot', String(this.depotId()));
+    const qs = params.toString();
+    const base = (environment as any).apiUrl || `${window.location.origin}/api/v1`;
+    const url = `${base}/finance/report/pdf${qs ? '?' + qs : ''}`;
+    window.open(url, '_blank', 'noopener');
+  }
 
   protected onDepotChange(event: Event): void {
     const select = event.target as HTMLSelectElement;

@@ -85,4 +85,28 @@ class PdfService
             'generated_at' => $generatedAt,
         ])->setPaper('A4', 'portrait');
     }
+
+    public function financeReport(
+        array $summary,
+        array $byFormatRows,
+        array $productRows,
+        array $topProducts,
+        array $period,
+        string $scope,
+        ?int $depotId,
+        string $generatedBy,
+        string $generatedAt
+    ) {
+        return Pdf::loadView('pdf.finance-report', [
+            'summary' => $summary,
+            'byFormatRows' => $byFormatRows,
+            'productRows' => $productRows,
+            'topProducts' => $topProducts,
+            'period' => $period,
+            'scope' => $scope,
+            'depotId' => $depotId,
+            'generatedBy' => $generatedBy,
+            'generatedAt' => $generatedAt,
+        ])->setPaper('A4', 'portrait');
+    }
 }

@@ -6,12 +6,13 @@ use App\Exceptions\ApiError;
 use App\Http\Controllers\Controller;
 use App\Models\Depot;
 use App\Services\FinanceService;
+use App\Services\PdfService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class FinanceController extends Controller
 {
-    public function __construct(private FinanceService $service) {}
+    public function __construct(private FinanceService $service, private PdfService $pdf) {}
 
     private function requireAdmin(Request $request): void
     {
@@ -58,6 +59,65 @@ class FinanceController extends Controller
 
         $data = $this->service->byProduct($depotId, $df, $dt, $page, $size);
         return response()->json($data);
+    }
+
+    public function reportPdf(Request $request)
+    {
+        $this->requireAdmin($request);
+        $depotId = $this->resolveDepotIdOptional($request);
+
+        $period = (string) $request->query('period', 'today');
+        [$label, $df, $dt] = $this->resolvePeriod($period, $request->query('date_from'), $request->query('date_to'));
+
+        $summary = $this->service->summary($depotId, $df, $dt);
+        $byProduct = $this->service->byProduct($depotId, $df, $dt, 1, 999999);
+        $productRows = $byProduct['results'] ?? [];
+
+        $byFormatRows = [];
+        foreach (['PACK' => 'Casier', 'HALF' => 'Demi-casier', 'UNIT' => 'Bouteille'] as $key => $labelFmt) {
+            $info = $summary['by_format'][$key] ?? null;
+            if (! $info) continue;
+            $byFormatRows[] = [
+                'format' => $key,
+                'label' => $labelFmt,
+                'quantity' => $info['quantity'] ?? 0,
+                'revenue' => (float) ($info['revenue'] ?? 0),
+                'cost' => (float) ($info['cost'] ?? 0),
+                'profit' => (float) ($info['profit'] ?? 0),
+                'margin_percent' => (float) ($info['margin_percent'] ?? 0),
+                'is_best' => (bool) ($info['is_best'] ?? false),
+            ];
+        }
+
+        $topProducts = [];
+        foreach ($summary['top_products'] ?? [] as $p) {
+            $topProducts[] = [
+                'product_id' => $p['product_id'] ?? null,
+                'reference' => $p['reference'] ?? null,
+                'name' => $p['name'] ?? '',
+                'brand' => $p['brand'] ?? null,
+                'quantity_sold' => $p['quantity_sold'] ?? 0,
+                'revenue' => (float) ($p['revenue'] ?? 0),
+                'cost' => (float) ($p['cost'] ?? 0),
+                'profit' => (float) ($p['profit'] ?? 0),
+                'margin_percent' => (float) ($p['margin_percent'] ?? 0),
+            ];
+        }
+
+        $pdf = $this->pdf->financeReport(
+            $summary,
+            $byFormatRows,
+            $productRows,
+            $topProducts,
+            ['label' => $label, 'date_from' => $df, 'date_to' => $dt],
+            $depotId === null ? 'GLOBAL' : 'DEPOT',
+            $depotId,
+            $request->user()->username,
+            now()->format('d/m/Y a H:i')
+        );
+
+        $filename = 'rapport_financier_' . now()->format('Ymd_His') . '.pdf';
+        return $pdf->stream($filename);
     }
 
     private function resolvePeriod(string $period, ?string $dateFrom, ?string $dateTo): array
