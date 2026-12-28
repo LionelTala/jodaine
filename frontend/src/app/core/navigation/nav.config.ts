@@ -178,6 +178,12 @@ const ICON_AUDIT = [
   'M12 2C6.47715 2 2 6.47715 2 12C2 17.5228 6.47715 22 12 22C17.5228 22 22 17.5228 22 12C22 6.47715 17.5228 2 12 2Z',
   'M12 6V12L16 14',
 ];
+const ICON_FINANCE = [
+  'M3 3V21H21',
+  'M7 12H17',
+  'M7 16H13',
+  'M15 6L19 10L15 14',
+];
 
 export const NAV_CONFIG: NavConfiguration = {
   rootItems: [
@@ -413,6 +419,14 @@ export const NAV_CONFIG: NavConfiguration = {
           icon: ICON_AUDIT,
           roles: ['SUPER_ADMIN'],
         },
+          {
+            id: 'finance',
+            label: 'Finance',
+            description: "Analyser les bénéfices, marges et performances par format et produit.",
+            route: '/finance',
+            icon: ICON_FINANCE,
+            roles: ['SUPER_ADMIN', 'ADMIN'],
+          },
       ],
     },
   ],

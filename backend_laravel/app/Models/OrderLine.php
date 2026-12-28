@@ -10,13 +10,14 @@ class OrderLine extends Model
     public $timestamps = false;
     protected $fillable = [
         'order_id', 'product_id', 'format', 'quantity',
-        'units_per_pack_snapshot', 'packaging_type_snapshot',
+        'units_per_pack_snapshot', 'packaging_type_snapshot', 'purchase_price_pack_snapshot',
         'catalogue_unit_price', 'applied_unit_price', 'unit_discount',
         'line_catalogue_total', 'line_discount_total', 'line_total',
     ];
     protected $casts = [
         'quantity' => 'integer',
         'units_per_pack_snapshot' => 'integer',
+        'purchase_price_pack_snapshot' => 'integer',
         'catalogue_unit_price' => 'decimal:2',
         'applied_unit_price' => 'decimal:2',
         'unit_discount' => 'decimal:2',

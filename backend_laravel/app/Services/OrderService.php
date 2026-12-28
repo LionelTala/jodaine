@@ -150,6 +150,7 @@ class OrderService
                     'quantity' => (int) $line['quantity'],
                     'units_per_pack_snapshot' => $p->units_per_pack,
                     'packaging_type_snapshot' => $p->packaging_type,
+                    'purchase_price_pack_snapshot' => $p->purchase_price_pack,
                     'catalogue_unit_price' => $cataloguePrice,
                     'applied_unit_price' => $applied,
                     'unit_discount' => $unitDiscount,

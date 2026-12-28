@@ -408,6 +408,13 @@ export const routes: Routes = [
           loadComponent: () =>
             import('./features/audit/audit-page').then((m) => m.AuditPageComponent),
         },
+        {
+          path: 'finance',
+          canActivate: [roleGuard('SUPER_ADMIN', 'ADMIN')],
+          data: { breadcrumb: 'Finance' },
+          loadComponent: () =>
+            import('./features/finance/finance-page').then((m) => m.FinancePageComponent),
+        },
     ],
   },
   { path: '**', redirectTo: '' },

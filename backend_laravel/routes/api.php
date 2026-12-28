@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\CashController;
 use App\Http\Controllers\Api\V1\BankController;
 use App\Http\Controllers\Api\V1\DashboardController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\FinanceController;
 use App\Http\Controllers\Api\V1\SecurityAuditController;
 use App\Http\Controllers\Api\V1\ProcurementController;
 use App\Http\Controllers\Api\V1\OrderController;
@@ -155,6 +156,9 @@ Route::prefix('v1')->group(function () {
 
         // Dashboard (global pour admin, par depot pour employee)
         Route::get('dashboard/summary', [DashboardController::class, 'summary']);
+        Route::get('finance/summary', [FinanceController::class, 'summary']);
+        Route::get('finance/by-product', [FinanceController::class, 'byProduct']);
+        Route::get('finance/evolution', [FinanceController::class, 'evolution']);
 
         // Procurement (generation de bon PDF uniquement)
         Route::post('procurement/order/pdf', [ProcurementController::class, 'orderPdf']);
